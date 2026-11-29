@@ -78,7 +78,7 @@
     receiverBusy = true;
     var base = server;
     if (!receiverSession) {
-      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.4' }, function (error, result) {
+      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.5' }, function (error, result) {
         receiverBusy = false;
         if (base !== server) return;
         if (error || !result.session) { receiverLabel(error ? error.message : 'Phone controller needs the updated Mac server.'); return; }
@@ -193,6 +193,9 @@
       if (base !== server) return;
       if (error || !result || !Array.isArray(result.items)) { $('recent-status').textContent = '暂时无法加载最近播放。'; return; }
       var items = result.items.slice(0, 10), signature = base + JSON.stringify(items);
+      var latest = items[0];
+      show($('last-watched'), !!latest);
+      $('last-watched').textContent = latest ? '上次播放：《' + latest.title + '》 · ' + (latest.episode || '集数未记录') + '。选择最近播放可快速搜索。' : '';
       $('recent-status').textContent = items.length ? '点击番名，在所有来源中快速搜索。' : '播放番剧后会显示在这里，最多保留 10 部。';
       if (signature === recentSignature) return;
       recentSignature = signature;
@@ -202,7 +205,7 @@
       items.forEach(function (item) {
         var button = document.createElement('button'); button.className = 'recent-item'; button.title = '搜索 ' + item.title;
         var title = document.createElement('strong'); title.textContent = item.title;
-        var detail = document.createElement('small'); detail.textContent = [item.episode, item.provider].filter(Boolean).join(' · ') || '点击搜索';
+        var detail = document.createElement('small'); detail.textContent = '上次播放：' + [item.episode || '集数未记录', item.provider].filter(Boolean).join(' · ');
         button.appendChild(title); button.appendChild(detail);
         button.onclick = function () {
           $('search-query').value = item.title;
@@ -251,22 +254,26 @@
     cancelBrowse(); selectedShow = item; setView('episodes');
     var generation = browseGeneration;
     $('anime-title').textContent = item.title + ' / ' + item.provider;
+    show($('show-memory'), false); $('show-memory').textContent = '';
     $('episodes-status').textContent = 'Loading episodes…'; $('episode-roads').textContent = '';
     $('back-results').focus();
     browseXHR = request(server, '/api/shows/' + item.id, function (error, result) {
       if (generation !== browseGeneration) return;
       if (error) { $('episodes-status').textContent = error.message; return; }
+      show($('show-memory'), !!result.lastPlayed || !!result.memoryUnavailable);
+      $('show-memory').textContent = result.memoryUnavailable ? '暂时无法读取观看记忆，不影响选集。' : result.lastPlayed ? '这部番上次播放到：' + (result.lastPlayed.episode || '集数未记录') + '。不同来源的编号可能不同，请按集名确认。' : '';
       $('episodes-status').textContent = 'Choose an episode. Resolving can take up to 45 seconds. Back cancels waiting.';
       (result.roads || []).forEach(function (road) {
         var heading = document.createElement('h3'); heading.className = 'road-heading'; heading.textContent = road.name;
         var buttons = document.createElement('div'); buttons.className = 'episode-buttons';
         road.episodes.forEach(function (episode) {
-          var button = document.createElement('button'); button.textContent = episode.name;
+          var button = document.createElement('button'); button.textContent = episode.name + (episode.lastPlayed ? ' · 上次播放' : '');
+          if (episode.lastPlayed) button.classList.add('last-played');
           button.onclick = function () { resolveEpisode(episode, button); }; buttons.appendChild(button);
         });
         $('episode-roads').appendChild(heading); $('episode-roads').appendChild(buttons);
       });
-      var first = $('episode-roads').querySelector('button');
+      var first = $('episode-roads').querySelector('.last-played') || $('episode-roads').querySelector('button');
       if (first && !visible($('setup'))) first.focus();
     }, 22000);
   }

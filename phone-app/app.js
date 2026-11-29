@@ -211,6 +211,9 @@
   }
   function renderRecent(items) {
     items = Array.isArray(items) ? items.slice(0, 10) : [];
+    const latest = items[0];
+    $('last-watched').hidden = !latest;
+    $('last-watched').textContent = latest ? '上次播放：《' + latest.title + '》 · ' + (latest.episode || '集数未记录') + '。点击下方最近播放可快速搜索。' : '';
     const signature = JSON.stringify(items);
     $('recent-status').textContent = items.length ? '点击番名，在所有来源中快速搜索。' : '播放番剧后会显示在这里，最多保留 10 部。';
     if (signature === recentSignature) return;
@@ -224,7 +227,7 @@
       }, 'recent-item');
       row.title = '搜索 ' + item.title;
       const title = document.createElement('strong'); title.textContent = item.title;
-      const detail = document.createElement('small'); detail.textContent = [item.episode, item.provider].filter(Boolean).join(' · ') || '点击搜索';
+      const detail = document.createElement('small'); detail.textContent = '上次播放：' + [item.episode || '集数未记录', item.provider].filter(Boolean).join(' · ');
       row.append(title, detail); $('recent-list').appendChild(row);
     });
   }
@@ -370,8 +373,8 @@
     const road = show.roads[Number($('road').value) || 0]; $('episodes').textContent = '';
     $('episode-count').textContent = road.episodes.length + ' episodes';
     road.episodes.forEach(episode => {
-      const row = document.createElement('div'); row.className = 'episode';
-      const title = document.createElement('strong'); title.textContent = episode.name;
+      const row = document.createElement('div'); row.className = 'episode' + (episode.lastPlayed ? ' last-played' : '');
+      const title = document.createElement('strong'); title.textContent = episode.name + (episode.lastPlayed ? ' · 上次播放' : '');
       const actions = document.createElement('div'); actions.className = 'actions';
       actions.append(button(mode === 'player' ? '在手机播放' : 'Play on TV', async () => {
         if (mode === 'player') await playEpisodeOnPhone(episode);
@@ -386,10 +389,13 @@
     $('results').hidden = true; $('episodes-panel').hidden = false;
     $('search-form').hidden = true; $('search-status').hidden = true;
     $('show-title').textContent = item.title + ' / ' + item.provider; $('show-status').textContent = 'Loading episodes…';
+    $('show-memory').hidden = true; $('show-memory').textContent = '';
     $('episodes').textContent = ''; $('road').textContent = ''; $('queue-all').disabled = true; show = null;
     const value = await api('/api/shows/' + item.id);
     if (generation !== requestGeneration) return;
     show = value;
+    $('show-memory').hidden = !value.lastPlayed && !value.memoryUnavailable;
+    $('show-memory').textContent = value.memoryUnavailable ? '暂时无法读取观看记忆，不影响选集。' : value.lastPlayed ? '这部番上次播放到：' + (value.lastPlayed.episode || '集数未记录') + '。不同来源的编号可能不同，请按集名确认。' : '';
     value.roads.forEach((road, index) => { const option = document.createElement('option'); option.value = index; option.textContent = road.name; $('road').appendChild(option); });
     $('show-status').textContent = '播放目标由顶部模式选择。Queue 加入电视的待播列表。';
     $('queue-all').disabled = false; renderEpisodes();
@@ -495,5 +501,5 @@
   }
   init(); setInterval(updateState, 2000);
   setInterval(() => { if (!document.hidden) loadRecent(); }, 10000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) updateState(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateState(); loadRecent(); } });
 }());

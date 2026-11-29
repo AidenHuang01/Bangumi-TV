@@ -10,6 +10,7 @@
 <body>
   <main>
     <header><div><span class="eyebrow">YOUR PHONE. YOUR BIG SCREEN.</span><h1>bangumi<span> / remote</span></h1></div><span id="connection" class="badge">Connecting</span></header>
+    <p id="last-watched" class="watch-memory" role="status" hidden></p>
     <nav aria-label="Playback mode"><button id="mode-remote" class="selected">电视遥控</button><button id="mode-player">手机播放器</button></nav>
     <div id="controller-panel">
       <section class="panel now-playing" id="tv-controls">
@@ -59,6 +60,7 @@
         <div id="results"></div>
         <section id="episodes-panel" hidden>
           <button id="back-results" class="text-button">← Back to results</button><h2 id="show-title"></h2><p id="show-status" class="hint" role="status"></p>
+          <p id="show-memory" class="watch-memory" role="status" hidden></p>
           <label for="road">Playback source</label><select id="road"></select><div class="section-heading episode-heading"><span id="episode-count"></span><button id="queue-all">Queue this source</button></div><div id="episodes"></div>
         </section>
       </section>

@@ -6,10 +6,11 @@ import { createController } from '../../server/lib/controller.mjs';
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const code = await readFile(new URL('../app.js', import.meta.url), 'utf8');
-function setup(t, online = true, animate = false) {
+function setup(t, online = true, animate = false, fixtures = {}) {
   const dom = new JSDOM(html, { url: 'http://127.0.0.1:8787/remote/', runScripts: 'outside-only' });
   t.after(() => dom.window.close());
   const { window } = dom, requests = [], intervals = [], danmakuCalls = [];
+  let recent = fixtures.recent || [{ title: 'Lycoris Recoil', episode: '第01集', provider: 'AGE' }];
   window.setInterval = callback => intervals.push(callback);
   const discovery = { selection: id => ({ title: '葬送的芙莉莲 · ' + id }),
     async resolveSelection(episode) { return { item: { title: episode.title, streamPath: '/stream/test' } }; } };
@@ -29,10 +30,10 @@ function setup(t, online = true, animate = false) {
       result = path === '/api/controller/state' ? controller.state() :
         path === '/api/controller/action' ? controller.mutate(JSON.parse(options.body)) :
         path === '/api/providers' ? { providers: [{ id: 'moonci', name: 'moonci' }] } :
-        path === '/api/recent' || path === '/api/controller/recent' ? { items: [{ title: 'Lycoris Recoil', episode: '第01集', provider: 'AGE' }] } :
+        path === '/api/recent' || path === '/api/controller/recent' ? { items: recent } :
         path.startsWith('/api/resolve/') ? { item: { id: 'anime-' + 'd'.repeat(32), title: 'Frieren', format: 'mp4', streamPath: '/stream/anime-phone' } } :
         path.startsWith('/api/search?') ? { items: [{ id: 'show1', title: '葬送的芙莉莲', provider: 'moonci' }], providers: [{ provider: 'moonci', count: 1 }] } :
-        { roads: [{ name: 'Source 1', episodes: [{ id: 'ep1', name: '第01话' }, { id: 'ep2', name: '第02话' }] }] };
+        fixtures.show || { roads: [{ name: 'Source 1', episodes: [{ id: 'ep1', name: '第01话' }, { id: 'ep2', name: '第02话' }] }] };
     } catch (error) { result = { error: error.message }; status = error.status || 500; }
     return { ok: status === 200, status, json: async () => result };
   };
@@ -44,6 +45,7 @@ function setup(t, online = true, animate = false) {
     await $('results').querySelector('button').onclick();
   }
   return { window, $, controller, requests, danmakuCalls, settle, episodes,
+    history: value => { recent = value; },
     poll: async () => { for (const callback of intervals) await callback(); await settle(); } };
 }
 
@@ -256,6 +258,42 @@ test('recent anime performs a fresh all-source search without playing or queuein
   const searches = app.requests.filter(request => request.path.startsWith('/api/search?'));
   assert.match(searches.at(-1).path, /q=Lycoris%20Recoil&provider=all/);
   assert.ok(!app.requests.some(request => request.path === '/api/controller/action'));
+});
+
+test('phone opening shows the last episode even with TV offline and marks it on each source without autoplay', async t => {
+  const saved = { title: '葬送的芙莉莲', episode: '第08集', provider: 'old-source' };
+  const app = setup(t, false, false, { recent: [saved], show: { lastPlayed: saved, roads: [
+    { name: 'Source 1', episodes: [{ id: 'ep1', name: '第1话', lastPlayed: false }, { id: 'ep8', name: '第8话', lastPlayed: true }] },
+    { name: 'Source 2', episodes: [{ id: 'ep8-other', name: '08', lastPlayed: true }] }
+  ] } });
+  await app.settle();
+  assert.equal(app.$('last-watched').hidden, false);
+  assert.match(app.$('last-watched').textContent, /上次播放.*葬送的芙莉莲.*第08集/);
+  assert.match(app.$('recent-list').textContent, /上次播放：第08集/);
+  await app.episodes();
+  assert.match(app.$('show-memory').textContent, /这部番上次播放到：第08集/);
+  assert.equal(app.$('show-memory').hidden, false);
+  assert.match(app.$('episodes').querySelector('.last-played').textContent, /第8话 · 上次播放/);
+  app.$('road').value = '1'; app.$('road').onchange();
+  assert.match(app.$('episodes').querySelector('.last-played').textContent, /08 · 上次播放/);
+  assert.ok(!app.requests.some(request => request.path.startsWith('/api/resolve/') || request.path === '/api/controller/action' || request.path === '/api/controller/recent'));
+});
+
+test('phone memory refreshes when returning to the page and hides cleanly for first-time viewers', async t => {
+  const app = setup(t, true, false, { recent: [] }); await app.episodes();
+  assert.equal(app.$('last-watched').hidden, true);
+  assert.equal(app.$('show-memory').hidden, true);
+  assert.equal(app.$('episodes').querySelector('.last-played'), null);
+  const title = '<img src=x onerror=alert(1)>';
+  app.history([{ title, episode: '第09集' }]);
+  Object.defineProperty(app.window.document, 'hidden', { get: () => false });
+  app.window.document.dispatchEvent(new app.window.Event('visibilitychange')); await app.settle();
+  assert.match(app.$('last-watched').textContent, /第09集/);
+  assert.ok(app.$('last-watched').textContent.includes(title));
+  assert.equal(app.$('last-watched').querySelector('img'), null);
+  app.history([]); await app.poll();
+  assert.equal(app.$('last-watched').hidden, true);
+  assert.equal(app.$('last-watched').textContent, '');
 });
 
 test('phone adds recent history after the playing event, once per playback', async t => {

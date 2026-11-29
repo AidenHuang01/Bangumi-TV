@@ -167,6 +167,19 @@ actions are not recorded. Titles are stored atomically on the Mac in ignored
 URLs and provider credentials are not saved in history. Earlier sessions that
 were never recorded cannot be reconstructed automatically.
 
+TV **0.6.5** and the phone page also show **上次播放：《番名》 · 第几集**
+on opening. Opening a show's episode list displays its saved episode and marks
+matching episodes **上次播放**, including equivalent numeric labels such as
+第08集 / 第8话 on other sources. The TV initially focuses that episode;
+nothing autoplays. Seasons with different titles stay separate; ambiguous
+specials and different source numbering must be checked by their episode names.
+The existing local history array is reused, retaining the last episode of up to
+500 distinct titles while the recent list and daily source audit still use only
+the latest ten. Existing history is read without a reset. This records the last
+episode actually started, not a completed-episode flag or a resume timestamp;
+rewatching an earlier episode updates the reminder to that episode. Refresh the
+phone page after updating the backend; the TV needs the signed 0.6.5 widget.
+
 - Search using the phone keyboard, pick a result, choose a source, then tap
   **Play on TV** or **+ Queue** beside an episode. Play now replaces the TV video.
 - **Queue this source** adds its episodes in order (limit: 100 queue entries).

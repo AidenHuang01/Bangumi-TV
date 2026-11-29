@@ -5,10 +5,11 @@ import { JSDOM } from 'jsdom';
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
-function setup(t) {
+function setup(t, fixtures = {}) {
   const dom = new JSDOM(html, { url: 'http://127.0.0.1:8787/', runScripts: 'outside-only' });
   t.after(() => dom.window.close());
   const { window } = dom, requests = [], opened = [];
+  let recent = fixtures.recent || [{ title: 'Lycoris Recoil', episode: '第01集', provider: 'AGE' }];
   const id = 'a'.repeat(32), episodeId = 'b'.repeat(32);
   window.HTMLElement.prototype.getClientRects = function () { return this.closest('.hidden') ? [] : [{}]; };
   window.HTMLMediaElement.prototype.pause = function () {};
@@ -21,9 +22,9 @@ function setup(t) {
     send() {
       requests.push(this);
       if (this.url.includes('/api/resolve/')) return;
-      this.respond(this.url.endsWith('/api/recent') ? { items: [{ title: 'Lycoris Recoil', episode: '第01集', provider: 'AGE' }] } :
+      this.respond(this.url.endsWith('/api/recent') ? { items: recent } :
         this.url.includes('/api/search?') ? { items: [{ id, title: '葬送的芙莉莲', provider: 'moonci' }], providers: [{ provider: 'moonci', count: 1 }] } :
-        this.url.includes('/api/shows/') ? { roads: [{ name: 'Source 1', episodes: [{ id: episodeId, name: '第01话' }] }] } :
+        this.url.includes('/api/shows/') ? fixtures.show || { roads: [{ name: 'Source 1', episodes: [{ id: episodeId, name: '第01话' }] }] } :
         this.url.includes('/api/providers') ? { providers: [{ id: 'moonci', name: 'moonci' }] } : { items: [] });
     }
     respond(data, status = 200) { this.status = status; this.responseText = JSON.stringify(data); this.onload(); }
@@ -37,7 +38,7 @@ function setup(t) {
     return requests.find(request => request.url.includes('/api/resolve/'));
   }
   const key = code => window.document.dispatchEvent(new window.KeyboardEvent('keydown', { keyCode: code }));
-  return { window, $, requests, resolve, opened, key };
+  return { window, $, requests, resolve, opened, key, history: value => { recent = value; } };
 }
 const stream = { item: { title: '葬送的芙莉莲 · 第01话', streamPath: '/stream/anime-test', format: 'hls' } };
 
@@ -48,6 +49,37 @@ test('TV recent title searches all sources using remote-focusable buttons', t =>
   assert.equal(app.$('search-query').value, 'Lycoris Recoil');
   assert.ok(app.requests.some(request => request.url.endsWith('/api/search?q=Lycoris%20Recoil&provider=all')));
   assert.equal(app.opened.length, 0);
+});
+
+test('TV opening reminds the last episode and focuses its marked episode without playing', t => {
+  const saved = { title: '葬送的芙莉莲', episode: '第08集', provider: 'old-source' };
+  const app = setup(t, { recent: [saved], show: { lastPlayed: saved, roads: [{ name: 'New source', episodes: [
+    { id: 'ep1', name: '第1话' }, { id: 'ep8', name: '第8话', lastPlayed: true }
+  ] }] } });
+  assert.equal(app.$('last-watched').classList.contains('hidden'), false);
+  assert.match(app.$('last-watched').textContent, /上次播放.*葬送的芙莉莲.*第08集/);
+  assert.match(app.$('recent-list').textContent, /上次播放：第08集/);
+  app.$('recent-list').querySelector('button').click(); app.$('search-results').querySelector('button').click();
+  assert.equal(app.$('show-memory').classList.contains('hidden'), false);
+  assert.match(app.$('show-memory').textContent, /这部番上次播放到：第08集/);
+  const marked = app.$('episode-roads').querySelector('.last-played');
+  assert.match(marked.textContent, /第8话 · 上次播放/);
+  assert.equal(app.window.document.activeElement, marked);
+  assert.equal(app.opened.length, 0);
+  assert.ok(!app.requests.some(request => request.url.includes('/api/resolve/')));
+});
+
+test('TV memory handles new viewers, missing episode labels and escaped titles', t => {
+  const app = setup(t, { recent: [] });
+  assert.equal(app.$('last-watched').classList.contains('hidden'), true);
+  app.$('search-anime').click(); app.$('search-results').querySelector('button').click();
+  assert.equal(app.$('show-memory').classList.contains('hidden'), true);
+  assert.equal(app.$('episode-roads').querySelector('.last-played'), null);
+  const title = '<img src=x onerror=alert(1)>';
+  app.history([{ title }]); app.$('refresh').click();
+  assert.ok(app.$('last-watched').textContent.includes(title));
+  assert.match(app.$('last-watched').textContent, /集数未记录/);
+  assert.equal(app.$('last-watched').querySelector('img'), null);
 });
 
 test('TV search → result → episode → resolve opens only the Mac proxy URL', t => {

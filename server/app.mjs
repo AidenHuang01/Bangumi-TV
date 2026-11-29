@@ -16,7 +16,7 @@ import { createAutoDanmaku } from './lib/auto-danmaku.mjs';
 import { createCovers } from './lib/covers.mjs';
 import { listReports, readReport } from './lib/reports.mjs';
 import { createTVCompatibility } from './lib/tv-compatibility.mjs';
-import { createRecentHistory } from './lib/recent-history.mjs';
+import { createRecentHistory, sameEpisode } from './lib/recent-history.mjs';
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 const allowedFiles = new Set(['index.html', 'style.css', 'app.js', 'danmaku.js', 'defaults.js', 'icon.svg']);
@@ -271,7 +271,16 @@ export function createApp({
         return res.end(req.method === 'HEAD' ? undefined : image.bytes);
       }
       if (pathname === '/api/search') return json(res, 200, await discovery.search(url.searchParams.get('q'), url.searchParams.get('provider') || 'all'));
-      if (/^\/api\/shows\/[a-f0-9]{32}$/.test(pathname)) return json(res, 200, await discovery.show(pathname.split('/')[3]));
+      if (/^\/api\/shows\/[a-f0-9]{32}$/.test(pathname)) {
+        const details = await discovery.show(pathname.split('/')[3]);
+        // Read local memory afresh; discovery may cache episode lists for hours.
+        let lastPlayed = null, memoryUnavailable = false;
+        try { lastPlayed = await recentHistory.find(details.title); }
+        catch { memoryUnavailable = true; } // Optional memory must not block episode selection.
+        return json(res, 200, { ...details, lastPlayed, memoryUnavailable, roads: details.roads.map(road => ({ ...road,
+          episodes: road.episodes.map(episode => ({ ...episode, lastPlayed: sameEpisode(episode.name, lastPlayed?.episode) }))
+        })) });
+      }
       if (/^\/api\/resolve\/[a-f0-9]{32}$/.test(pathname)) {
         if (req.method !== 'GET') return json(res, 405, { error: 'Resolve requires GET' });
         const result = await discovery.resolve(pathname.split('/')[3]);
