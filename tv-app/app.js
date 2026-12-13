@@ -25,6 +25,8 @@
   var current = null;
   var preparing = false, buffering = false;
   var playGeneration = 0;
+  var nativeAttempt = 0, reconnectTimer, reconnectCount = 0, reconnectSnapshot = null;
+  var nativePosition = 0, nativeDuration = 0, nativePaused = false;
   var refreshGeneration = 0;
   var subtitlesOn = true;
   var cues = [];
@@ -78,7 +80,7 @@
     receiverBusy = true;
     var base = server;
     if (!receiverSession) {
-      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.5' }, function (error, result) {
+      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.6' }, function (error, result) {
         receiverBusy = false;
         if (base !== server) return;
         if (error || !result.session) { receiverLabel(error ? error.message : 'Phone controller needs the updated Mac server.'); return; }
@@ -373,14 +375,17 @@
     return minutes + ':' + ('0' + seconds % 60).slice(-2);
   }
   function position() {
+    if (reconnectSnapshot) return reconnectSnapshot.position;
     if (seekSnapshot) return seekSnapshot.position;
     try { return nativePlayer ? nativePlayer.getCurrentTime() : video.currentTime * 1000; } catch (e) { return 0; }
   }
   function duration() {
+    if (reconnectSnapshot) return reconnectSnapshot.duration;
     if (seekSnapshot) return seekSnapshot.duration;
     try { return nativePlayer ? nativePlayer.getDuration() : video.duration * 1000; } catch (e) { return 0; }
   }
   function paused() {
+    if (reconnectSnapshot) return nativePaused;
     if (seekSnapshot) return seekSnapshot.paused;
     try { return nativePlayer ? nativePlayer.getState() !== 'PLAYING' : video.paused; } catch (e) { return true; }
   }
@@ -441,6 +446,8 @@
     if (remotePlaybackId) remoteTerminal = { playbackId: remotePlaybackId, reason: reason === 'ended' ? 'ended' : 'stopped' };
     remotePlaybackId = null; remoteError = '';
     playGeneration++;
+    nativeAttempt++; clearTimeout(reconnectTimer); reconnectCount = 0; reconnectSnapshot = null;
+    nativePosition = 0; nativeDuration = 0; nativePaused = false;
     current = null; preparing = false; buffering = false; cues = []; seeking = false;
     seekTicket++; clearTimeout(seekTimer); remoteSeek = null; seekSnapshot = null;
     clearInterval(danmakuTimer); danmakuVersion = ''; danmakuBusy = false;
@@ -468,37 +475,8 @@
     show(video, !nativePlayer); show($('av-player'), !!nativePlayer);
     message('Loading video…'); revealControls(true);
     if (item.subtitlePath) loadSubtitles(server + item.subtitlePath, generation);
-    if (nativePlayer) {
-      try {
-        nativePlayer.open(streamURL);
-        nativePlayer.setDisplayRect(0, 0, 1920, 1080);
-        nativePlayer.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
-        nativePlayer.setListener({
-          onbufferingstart: function () { if (generation === playGeneration) { buffering = true; message('Buffering…'); updateTime(); } },
-          onbufferingprogress: function (percent) { if (generation === playGeneration) message('Buffering… ' + percent + '%'); },
-          onbufferingcomplete: function () { if (generation === playGeneration) { buffering = false; message(''); updateTime(); } },
-          oncurrentplaytime: function () { if (generation === playGeneration) updateTime(); },
-          onstreamcompleted: function () { if (generation === playGeneration) stopPlayback('ended'); },
-          onerror: function (error) { if (generation === playGeneration) failPlayback('TV player error: ' + error); },
-          onsubtitlechange: function (length, text) {
-            if (generation !== playGeneration || cues.length) return;
-            $('subtitle').textContent = subtitlesOn ? text : '';
-            clearTimeout(nativeSubtitleTimer);
-            nativeSubtitleTimer = setTimeout(function () {
-              if (generation === playGeneration && !cues.length) $('subtitle').textContent = '';
-            }, length);
-          }
-        });
-        nativePlayer.prepareAsync(function () {
-          if (generation !== playGeneration) return;
-          try {
-            if (nativePlayer.setSilentSubtitle) nativePlayer.setSilentSubtitle(true);
-            nativePlayer.play(); screenSaver(false); preparing = false; message(''); updateTime(); revealControls(false);
-          }
-          catch (error) { failPlayback(error.message); }
-        }, function (error) { if (generation === playGeneration) failPlayback('Cannot prepare this video: ' + (error.message || error)); });
-      } catch (error) { failPlayback(error.message); }
-    } else {
+    if (nativePlayer) openNative(streamURL, generation);
+    else {
       video.src = streamURL;
       var promise = video.play();
       if (promise && promise.catch) promise.catch(function (error) { if (generation === playGeneration) failPlayback(error.message); });
@@ -506,12 +484,100 @@
     subtitleTimer = setInterval(updateTime, 250);
     loadDanmaku(); danmakuTimer = setInterval(loadDanmaku, 5000);
   }
+  function openNative(streamURL, generation) {
+    var attempt = ++nativeAttempt, prepared = false;
+    function valid() { return generation === playGeneration && attempt === nativeAttempt; }
+    function failed(error, prefix) {
+      if (!valid()) return;
+      var detail = error && (error.message || error.name) || error;
+      var connection = /connection[ _-]+failed/i.test(String(detail) + ' ' + (error && error.name || ''));
+      nativeAttempt++; clearTimeout(reconnectTimer);
+      seekTicket++; clearTimeout(seekTimer); seeking = false; seekSnapshot = null; remoteSeek = null;
+      clearTimeout(nativeSubtitleTimer); $('subtitle').textContent = '';
+      if (connection && !reconnectSnapshot) reconnectSnapshot = { position: nativePosition, duration: nativeDuration };
+      if (connection && reconnectCount < 2) {
+        preparing = true; buffering = false; reconnectCount++;
+        message('视频连接中断，正在重连（' + reconnectCount + '/2）…');
+        updateTime(); revealControls(false);
+        reconnectTimer = setTimeout(function () {
+          if (generation !== playGeneration) return;
+          try { nativePlayer.close(); } catch (failure) {}
+          openNative(streamURL, generation);
+        }, reconnectCount * 1000);
+      } else if (reconnectSnapshot) {
+        try { nativePlayer.close(); } catch (failure) {}
+        failPlayback('视频重连失败（' + timeLabel(reconnectSnapshot.position) + '）。请返回重选本集或换一条线路。');
+      } else failPlayback(prefix + detail);
+    }
+    function ready(target) {
+      if (!valid() || !preparing) return;
+      clearTimeout(reconnectTimer);
+      try {
+        if (target) {
+          var actual = Number(nativePlayer.getCurrentTime());
+          var tolerance = Math.max(15000, Math.min(30000, Number(current.seekToleranceMs) || 0));
+          if (!(actual > 0) || Math.abs(target - actual) > tolerance) { failed('Resume position could not be restored', 'TV player error: '); return; }
+          nativePosition = actual;
+        }
+        if (!nativePaused) nativePlayer.play();
+        if (!valid()) return;
+        reconnectSnapshot = null; preparing = false; buffering = false;
+        screenSaver(nativePaused); message(''); updateTime(); revealControls(false);
+        if (target && danmaku) danmaku.tick(position(), paused(), true);
+      } catch (error) { failed(error, 'TV player error: '); }
+    }
+    function onPrepared() {
+      if (!valid() || prepared) return;
+      prepared = true; clearTimeout(reconnectTimer);
+      try {
+        if (nativePlayer.setSilentSubtitle) nativePlayer.setSilentSubtitle(true);
+        try { nativeDuration = Number(nativePlayer.getDuration()) || nativeDuration; } catch (failure) {}
+        if (!reconnectSnapshot || reconnectSnapshot.position < 1000) { ready(); return; }
+        var target = Math.floor(nativeDuration > 1000 ? Math.min(reconnectSnapshot.position, nativeDuration - 1000) : reconnectSnapshot.position);
+        reconnectTimer = setTimeout(function () { failed('Connection failed during resume seek', 'TV player error: '); }, 6000);
+        nativePlayer.seekTo(target, function () { ready(target); }, function (error) {
+          if (preparing) failed(error || 'Resume seek failed', 'TV player error: ');
+        });
+      } catch (error) { failed(error, 'TV player error: '); }
+    }
+    try {
+      nativePlayer.open(streamURL);
+      nativePlayer.setDisplayRect(0, 0, 1920, 1080);
+      nativePlayer.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
+      nativePlayer.setListener({
+        onbufferingstart: function () { if (valid() && !reconnectSnapshot) { buffering = true; message('Buffering…'); updateTime(); } },
+        onbufferingprogress: function (percent) { if (valid() && !reconnectSnapshot) message('Buffering… ' + percent + '%'); },
+        onbufferingcomplete: function () { if (valid() && !reconnectSnapshot) { buffering = false; message(''); updateTime(); } },
+        oncurrentplaytime: function (milliseconds) {
+          if (!valid() || preparing) return;
+          if (!seeking && typeof milliseconds === 'number' && isFinite(milliseconds) && milliseconds >= 0) nativePosition = milliseconds;
+          updateTime();
+        },
+        onstreamcompleted: function () { if (valid() && !preparing) stopPlayback('ended'); },
+        onerror: function (error) { failed(error, 'TV player error: '); },
+        onsubtitlechange: function (length, text) {
+          if (!valid() || cues.length) return;
+          $('subtitle').textContent = subtitlesOn ? text : '';
+          clearTimeout(nativeSubtitleTimer);
+          nativeSubtitleTimer = setTimeout(function () {
+            if (valid() && !cues.length) $('subtitle').textContent = '';
+          }, length);
+        }
+      });
+      if (reconnectSnapshot) reconnectTimer = setTimeout(function () { failed('Connection failed during preparation', 'TV player error: '); }, 20000);
+      nativePlayer.prepareAsync(onPrepared, function (error) { if (!prepared) failed(error, 'Cannot prepare this video: '); });
+    } catch (error) { failed(error, 'Cannot prepare this video: '); }
+  }
   function togglePlay(force) {
-    if (!current || preparing) return;
+    if (!current || remoteError) return;
+    if (preparing) {
+      if (reconnectSnapshot) nativePaused = typeof force === 'boolean' ? !force : !nativePaused;
+      return;
+    }
     if (seeking) { message('A seek is in progress…'); return; }
     try {
       var play = typeof force === 'boolean' ? force : paused();
-      if (nativePlayer) { if (play) nativePlayer.play(); else nativePlayer.pause(); }
+      if (nativePlayer) { nativePaused = !play; if (play) nativePlayer.play(); else nativePlayer.pause(); }
       else if (play) {
         var promise = video.play();
         if (promise && promise.catch) promise.catch(function (error) { failPlayback(error.message); });
@@ -522,7 +588,7 @@
   }
   var seeking = false;
   function seek(delta) {
-    if (!current || preparing) return;
+    if (!current || preparing || remoteError) return;
     if (seeking) { message('A seek is in progress…'); return; }
     var length = duration();
     if (!isFinite(length) || length <= 0) { message('This stream does not offer seeking.', true); revealControls(false); return; }
@@ -536,6 +602,7 @@
       if (!valid()) return;
       clearTimeout(seekTimer); seeking = false; seekSnapshot = null;
       remoteSeek = { state: error ? 'error' : 'done', from: from, target: target, actual: position(), error: error || '' };
+      if (nativePlayer && remoteSeek.actual > 0) nativePosition = remoteSeek.actual;
       if (danmaku) danmaku.tick(position(), paused() || buffering || !!remoteError, true);
       message(error || '', !!error); updateTime(); revealControls(false);
     }

@@ -41,12 +41,12 @@ function setup(receiver = false, comments = false) {
     addEventListener: (name, callback) => { handlers[name] = callback; }
   };
   const avplay = {
-    open: url => { calls.push(['open', url]); state = 'IDLE'; },
-    close: () => { calls.push(['close']); state = 'NONE'; },
+    open: url => { calls.push(['open', url]); state = 'IDLE'; now = 0; },
+    close: () => { calls.push(['close']); state = 'NONE'; now = 0; },
     setDisplayRect: (...args) => calls.push(['rect', ...args]),
     setDisplayMethod: value => calls.push(['display', value]),
     setListener: value => { listener = value; },
-    prepareAsync: (success, error) => { prepared = { success, error }; },
+    prepareAsync: (success, error) => { prepared = { success: () => { state = 'READY'; success(); }, error }; },
     play: () => { calls.push(['play']); state = 'PLAYING'; },
     pause: () => { calls.push(['pause']); state = 'PAUSED'; },
     getState: () => state, getDuration: () => 45000, getCurrentTime: () => now,
@@ -93,11 +93,105 @@ function setup(receiver = false, comments = false) {
   }
   return { elements, calls, key, advance, timeouts, intervals, commands, reports, avplay, danmakuCalls,
     get focused() { return document.activeElement; },
+    sample: value => { now = value; listener.oncurrentplaytime(value); },
     comments: value => { danmakuResponse = value; },
     poll: () => { for (const callback of [...intervals.values()]) callback(); },
     start: () => elements.cards.children[0].onclick(),
     ready: () => prepared.success(), get prepared() { return prepared; }, get listener() { return listener; } };
 }
+
+test('TV reopens the same stream and restores progress after a connection failure without ending remote playback', () => {
+  const app = setup(true, true);
+  app.commands.push({ seq: 1, action: 'play', playbackId: 'remote-episode', item: { title: 'Episode 27', format: 'hls', streamPath: '/stream/ep27/index.m3u8' } });
+  app.poll(); app.ready(); app.sample(23000);
+  const oldListener = app.listener;
+  oldListener.onerror('PLAYER_ERROR_CONNECTION_FAILED'); oldListener.onerror('PLAYER_ERROR_CONNECTION_FAILED');
+  app.poll();
+  assert.equal(app.reports.at(-1).status, 'loading');
+  assert.equal(app.reports.at(-1).position, 23000);
+  assert.equal(app.reports.at(-1).terminal, null);
+  assert.match(app.elements['playback-message'].textContent, /重连（1\/2）/);
+  app.advance(1000);
+  assert.deepEqual(app.calls.filter(call => call[0] === 'open').map(call => call[1]), Array(2).fill('http://192.168.1.20:8787/stream/ep27/index.m3u8'));
+  oldListener.onstreamcompleted(); oldListener.onerror('Unsupported codec');
+  app.ready(); app.poll();
+  assert.deepEqual(app.calls.filter(call => ['play', 'seek'].includes(call[0])), [['play'], ['seek', 23000], ['play']]);
+  assert.equal(app.reports.at(-1).position, 23000);
+  assert.equal(app.reports.at(-1).playbackId, 'remote-episode');
+  assert.equal(app.reports.at(-1).status, 'playing');
+  assert.equal(app.reports.at(-1).terminal, null);
+  assert.equal(app.reports.at(-1).seek, null);
+  app.advance(2000);
+  assert.equal(app.elements.hud.classList.contains('dimmed'), true);
+});
+
+test('TV retains pause intent and does not access AVPlay while the reconnect seek is pending', () => {
+  const app = setup(true); app.start(); app.ready(); app.sample(21000); app.key(19);
+  app.listener.onerror('Connection failed'); app.advance(1000);
+  const seek = app.avplay.seekTo;
+  let finishSeek, pending = false, reads = 0;
+  for (const name of ['getCurrentTime', 'getDuration', 'getState']) {
+    const original = app.avplay[name];
+    app.avplay[name] = () => { if (pending) reads++; return original(); };
+  }
+  app.avplay.seekTo = (target, success) => { pending = true; finishSeek = () => { pending = false; seek(target, success); }; };
+  app.ready(); app.poll(); app.key(417); app.advance(2000);
+  assert.equal(reads, 0);
+  finishSeek(); app.poll();
+  assert.equal(app.reports.at(-1).status, 'paused');
+  assert.equal(app.reports.at(-1).position, 21000);
+  assert.equal(app.calls.filter(call => call[0] === 'play').length, 1);
+  app.key(415);
+  assert.equal(app.avplay.getState(), 'PLAYING');
+});
+
+test('persistent connection errors stop after two reconnects, preserve the position, and allow Back', () => {
+  const app = setup(true); app.start(); app.ready(); app.sample(15000);
+  app.listener.onerror({ name: 'PLAYER_ERROR_CONNECTION_FAILED' }); app.advance(1000);
+  app.prepared.error(new Error('Connection failed')); app.advance(2000);
+  app.advance(20000); app.poll();
+  assert.match(app.elements['playback-message'].textContent, /重连失败（0:15）.*换一条线路/);
+  assert.equal(app.reports.at(-1).status, 'error');
+  assert.equal(app.reports.at(-1).position, 15000);
+  app.advance(60000);
+  assert.equal(app.calls.filter(call => call[0] === 'open').length, 3);
+  app.key(10009);
+  assert.equal(app.elements['library-screen'].classList.contains('hidden'), false);
+});
+
+test('Back cancels a delayed reconnect and a late reconnect seek cannot start a replacement video', () => {
+  const app = setup(); app.start(); app.ready(); app.sample(21000);
+  app.listener.onerror('PLAYER_ERROR_CONNECTION_FAILED'); app.key(10009); app.advance(3000);
+  assert.equal(app.calls.filter(call => call[0] === 'open').length, 1);
+  app.start(); app.ready(); app.sample(21000);
+  app.listener.onerror('PLAYER_ERROR_CONNECTION_FAILED'); app.advance(1000);
+  let late;
+  app.avplay.seekTo = (_target, success) => { late = success; };
+  app.ready(); app.key(10009); app.start(); late();
+  assert.equal(app.calls.filter(call => call[0] === 'play').length, 2);
+  assert.equal(app.elements['playback-message'].textContent, 'Loading video…');
+});
+
+test('reconnect does not silently play from zero if Samsung acknowledges a seek without moving', () => {
+  const app = setup(); app.start(); app.ready(); app.sample(21000);
+  app.listener.onerror('PLAYER_ERROR_CONNECTION_FAILED'); app.advance(1000);
+  app.avplay.seekTo = (_target, success) => success();
+  app.ready();
+  assert.match(app.elements['playback-message'].textContent, /重连失败（0:21）/);
+  assert.equal(app.calls.filter(call => call[0] === 'play').length, 1);
+});
+
+test('connection failure during a normal seek restores the last sampled position, not the unconfirmed target', () => {
+  const app = setup(); app.start(); app.ready(); app.sample(15000);
+  const seek = app.avplay.seekTo;
+  let late;
+  app.avplay.seekTo = (_target, success) => { late = success; };
+  app.key(417); app.listener.onerror('PLAYER_ERROR_CONNECTION_FAILED');
+  late(); app.advance(1000);
+  app.avplay.seekTo = seek; app.ready();
+  assert.deepEqual(app.calls.filter(call => call[0] === 'seek'), [['seek', 15000]]);
+  assert.equal(app.avplay.getState(), 'PLAYING');
+});
 
 test('TV loads late danmaku without reopening AVPlay and supports its own visibility control', () => {
   const app = setup(true, true); app.start(); app.ready();

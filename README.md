@@ -667,6 +667,14 @@ errors stay visible as needed. Clearing a notice does not clear the seek error
 reported to the phone. This fix requires updating the installed TV widget, not
 just restarting the Mac server.
 
+TV widget 0.6.6 reopens the same stream up to twice when Samsung AVPlay reports
+a connection failure. It attempts to seek to the last sampled position before
+resuming, preserves pause state, and does not advance the TV queue. If the
+stream remains unavailable or the position cannot be restored, the TV shows
+the last timestamp and asks you to reselect the episode or switch sources.
+This does not refresh an expired upstream URL or repair a persistently bad
+source. Update the signed TV widget to enable recovery.
+
 ## Verification and limits
 
 Run `npm test` for discovery, HTTP/range/HLS proxy, TV search-flow and simulated
