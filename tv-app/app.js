@@ -80,7 +80,7 @@
     receiverBusy = true;
     var base = server;
     if (!receiverSession) {
-      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.6' }, function (error, result) {
+      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.7' }, function (error, result) {
         receiverBusy = false;
         if (base !== server) return;
         if (error || !result.session) { receiverLabel(error ? error.message : 'Phone controller needs the updated Mac server.'); return; }
@@ -731,6 +731,7 @@
   $('connect').onclick = connect; $('cancel-setup').onclick = closeSetup;
   $('toggle-play').onclick = function () { togglePlay(); };
   $('seek-back').onclick = function () { seek(-10); }; $('seek-forward').onclick = function () { seek(10); };
+  $('seek-forward-minute').onclick = function () { seek(60); };
   $('stop-play').onclick = stopPlayback;
   $('toggle-subtitles').onclick = function () {
     subtitlesOn = !subtitlesOn; $('subtitle').textContent = '';

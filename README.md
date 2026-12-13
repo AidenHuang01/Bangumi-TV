@@ -660,6 +660,10 @@ auto-hides after 2 seconds. With it hidden, Left/Right seek, OK toggles playback
 and Down reveals the controls. Dedicated media keys work when the remote has them.
 Desktop preview: arrow keys, Enter, Space and Escape.
 
+TV widget 0.6.7 adds a **+1 分钟** button next to **+10 sec** in the bottom
+controls. It skips ahead by 60 seconds, stopping just short of the end if less
+than a minute remains, and does not change the pause state.
+
 TV widget 0.6.4 dismisses nonfatal seek-failure/unsupported-seek notices after
 2 seconds, allowing the playing HUD to hide normally after 2 seconds. Paused
 controls remain available until playback resumes; loading, buffering and fatal

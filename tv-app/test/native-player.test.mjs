@@ -252,6 +252,23 @@ test('a pending prepare callback cannot restart a video after Back', () => {
   assert.equal(app.calls.filter(call => call[0] === 'play').length, 0);
 });
 
+test('the TV +1 minute button seeks forward and clamps near the end without changing pause state', () => {
+  for (const paused of [false, true]) {
+    const app = setup(true);
+    app.avplay.getDuration = () => 120000;
+    app.start(); app.ready(); app.sample(15000);
+    if (paused) app.key(19);
+    app.elements['seek-forward-minute'].onclick(); app.advance(750); app.poll();
+    assert.equal(app.reports.at(-1).seek.actual, 75000);
+    assert.equal(app.reports.at(-1).seek.state, 'done');
+    app.elements['seek-forward-minute'].onclick(); app.advance(750); app.poll();
+    assert.equal(app.reports.at(-1).seek.actual, 119000);
+    assert.equal(app.reports.at(-1).seek.state, 'done');
+    assert.equal(app.reports.at(-1).status, paused ? 'paused' : 'playing');
+    assert.equal(app.calls.filter(call => call[0] === 'open').length, 1);
+  }
+});
+
 test('missing seek callbacks unlock retries and report a nonfatal error to the phone', () => {
   const app = setup(true); app.start(); app.ready();
   let attempts = 0;
