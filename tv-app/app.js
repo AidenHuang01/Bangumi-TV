@@ -40,7 +40,7 @@
   var browseGeneration = 0;
   var browseXHR;
   var resolving = false;
-  var selectedShow;
+  var selectedResult;
   var recentSignature = '', recentBusy = false;
   var receiverSession;
   var receiverEpoch;
@@ -80,7 +80,7 @@
     receiverBusy = true;
     var base = server;
     if (!receiverSession) {
-      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.8' }, function (error, result) {
+      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.9' }, function (error, result) {
         receiverBusy = false;
         if (base !== server) return;
         if (error || !result.session) { receiverLabel(error ? error.message : 'Phone controller needs the updated Mac server.'); return; }
@@ -226,7 +226,8 @@
     if (!query) { $('search-status').textContent = 'Enter a title.'; $('search-query').focus(); return; }
     cancelBrowse(); setView('anime');
     var generation = browseGeneration;
-    $('search-results').textContent = '';
+    selectedResult = null;
+    $('search-filters').textContent = ''; $('search-results').textContent = '';
     $('search-status').textContent = 'Searching sources…';
     browseXHR = request(server, '/api/search?q=' + encodeURIComponent(query) + '&provider=' + encodeURIComponent(selectedProvider), function (error, result) {
       if (generation !== browseGeneration) return;
@@ -244,16 +245,17 @@
         card.appendChild(cover);
         var info = document.createElement('div'); info.className = 'card-info';
         var title = document.createElement('h3'); title.textContent = item.title;
-        var source = document.createElement('p'); source.textContent = item.provider;
+        var source = document.createElement('p'); source.textContent = window.BangumiSearch.caption(item);
         info.appendChild(title); info.appendChild(source); card.appendChild(info);
-        card.onclick = function () { openShow(item); }; $('search-results').appendChild(card);
+        card.onclick = function () { selectedResult = card; openShow(item); }; $('search-results').appendChild(card);
       });
-      var first = $('search-results').querySelector('button');
+      window.BangumiSearch.filters($('search-filters'), $('search-results'), items);
+      var first = $('search-filters').querySelector('button') || $('search-results').querySelector('button');
       if (first && !visible($('setup'))) first.focus();
     }, 22000);
   }
   function openShow(item) {
-    cancelBrowse(); selectedShow = item; setView('episodes');
+    cancelBrowse(); setView('episodes');
     var generation = browseGeneration;
     $('anime-title').textContent = item.title + ' / ' + item.provider;
     show($('show-memory'), false); $('show-memory').textContent = '';
@@ -295,7 +297,7 @@
   }
   function backResults() {
     cancelBrowse(); setView('anime');
-    var first = $('search-results').querySelector('button');
+    var first = selectedResult || $('search-results').querySelector('button:not([hidden])');
     if (first) first.focus(); else $('search-anime').focus();
   }
   function openSetup() {

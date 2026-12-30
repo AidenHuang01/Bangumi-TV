@@ -71,7 +71,8 @@ export function createKazumiClient({ baseURL, token, fetcher = fetch, close = as
     async search(rule, query) {
       const data = await call('/search', { provider: rule.id, query });
       if (!Array.isArray(data.items)) throw failure('Invalid Kazumi search result.');
-      return data.items.slice(0, 80).map(item => ({ title: String(item.title).slice(0, 500), source: reference(rule, item.source) }));
+      return data.items.slice(0, 80).map(item => ({ title: String(item.title).slice(0, 500), source: reference(rule, item.source),
+        typeName: item.typeName, year: item.year }));
     },
     async chapters(rule, source) {
       const data = await call('/chapters', { provider: rule.id, source: reference(rule, source) });

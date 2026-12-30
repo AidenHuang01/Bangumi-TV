@@ -10,6 +10,10 @@ Private HTTP protocol: authenticated `GET /health`, `POST /search` (provider/que
 server-only: URLs/cookies must not be forwarded to the phone or TV. Gateway
 selection IDs and `/stream/` URLs replace these values in public responses.
 
+Workers advertising `searchMetadata` also extract optional `typeName` and
+`year` labels from Kazumi's matched API rows in the same search response.
+Raw fragments stay in the worker. The gateway groups results for filtering.
+
 The gateway supplies a random `BANGUMI_CORE_TOKEN`, `BANGUMI_CORE_PORT` and the
 vetted rule snapshot in `BANGUMI_CORE_RULES`. There is no unauthenticated standalone
 mode. Native plugin calls require a real Flutter macOS application/event loop;

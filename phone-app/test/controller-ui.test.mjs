@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 import { createController } from '../../server/lib/controller.mjs';
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+const filters = await readFile(new URL('../../tv-app/search-filters.js', import.meta.url), 'utf8');
 const code = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 function setup(t, online = true, animate = false, fixtures = {}) {
   const dom = new JSDOM(html, { url: 'http://127.0.0.1:8787/remote/', runScripts: 'outside-only' });
@@ -32,11 +33,12 @@ function setup(t, online = true, animate = false, fixtures = {}) {
         path === '/api/providers' ? { providers: [{ id: 'moonci', name: 'moonci' }] } :
         path === '/api/recent' || path === '/api/controller/recent' ? { items: recent } :
         path.startsWith('/api/resolve/') ? { item: { id: 'anime-' + 'd'.repeat(32), title: 'Frieren', format: 'mp4', streamPath: '/stream/anime-phone' } } :
-        path.startsWith('/api/search?') ? { items: [{ id: 'show1', title: '葬送的芙莉莲', provider: 'moonci' }], providers: [{ provider: 'moonci', count: 1 }] } :
+        path.startsWith('/api/search?') ? { items: fixtures.items || [{ id: 'show1', title: '葬送的芙莉莲', provider: 'moonci' }], providers: [{ provider: 'moonci', count: 1 }] } :
         fixtures.show || { roads: [{ name: 'Source 1', episodes: [{ id: 'ep1', name: '第01话' }, { id: 'ep2', name: '第02话' }] }] };
     } catch (error) { result = { error: error.message }; status = error.status || 500; }
     return { ok: status === 200, status, json: async () => result };
   };
+  window.eval(filters);
   window.eval(code);
   const $ = id => window.document.getElementById(id);
   const settle = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); };
@@ -63,6 +65,49 @@ test('phone starts on all sources for any title even if moonci is enabled', asyn
   app.$('query').value = 'Example Movie';
   await app.$('search-form').onsubmit({ preventDefault() {} });
   assert.ok(app.requests.some(({ path }) => path === '/api/search?q=Example%20Movie&provider=all'));
+});
+
+test('phone filters a mixed search locally, preserves source IDs on back, and clears filters on a new query', async t => {
+  const items = [
+    { id: 'extra', title: '哈利波特【电影解说】', category: '解说', provider: 'liangzi' },
+    { id: 'film1', title: '哈利波特', category: '电影', typeName: '奇幻片', year: '2001', provider: 'baofeng' },
+    { id: 'film2', title: '哈利波特', category: '电影', provider: 'liangzi' },
+    { id: 'series', title: '哈利波特第一季', category: '剧集', provider: 'skr' },
+    { id: 'unknown', title: '哈利波特', provider: 'skr' }
+  ];
+  const app = setup(t, true, false, { items });
+  await app.settle();
+  const search = () => app.$('search-form').onsubmit({ preventDefault() {} });
+  app.$('query').value = '哈利波特';
+  await search();
+  const bar = app.$('search-filters');
+  const visible = () => [...app.$('results').querySelectorAll('button:not([hidden])')];
+  assert.deepEqual([...bar.children].map(button => button.textContent), ['全部 5', '电影 2', '剧集 1', '解说 1', '未分类 1']);
+  const count = app.requests.length;
+  bar.children[1].click();
+  assert.equal(app.requests.length, count);
+  assert.equal(visible().length, 2);
+  assert.match(visible()[0].textContent, /电影 · 奇幻片 · 2001 · baofeng/);
+  const selected = visible()[1];
+  await selected.onclick();
+  assert.equal(app.requests.at(-1).path, '/api/shows/film2');
+  assert.ok(bar.hidden);
+  app.$('back-results').click();
+  assert.equal(app.window.document.activeElement, selected);
+  assert.equal(bar.querySelector('[aria-pressed=true]').textContent, '电影 2');
+  bar.lastElementChild.click();
+  assert.equal(visible().length, 1);
+  bar.firstElementChild.click();
+  assert.equal(visible().length, 5);
+  bar.children[2].click();
+  app.$('query').value = '其他';
+  await search();
+  assert.equal(bar.querySelector('[aria-pressed=true]').textContent, '全部 5');
+  assert.equal(visible().length, 5);
+  items.length = 0;
+  await search();
+  assert.equal(bar.children.length, 0);
+  assert.equal(visible().length, 0);
 });
 
 test('phone slider previews during dragging without requests or polling snapback, then seeks exactly once on release', async t => {

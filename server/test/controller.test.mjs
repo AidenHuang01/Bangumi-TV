@@ -213,6 +213,7 @@ test('HTTP controller exposes phone assets, protects writes and requires the con
   const state = await (await fetch(base + '/api/controller/state')).json(); assert.equal(state.queue.length, 1);
   assert.equal((await fetch(base + '/remote/')).status, 200);
   assert.equal((await fetch(base + '/remote/app.js')).status, 200);
+  assert.equal((await fetch(base + '/tv/search-filters.js')).status, 200);
   assert.equal((await fetch(base + '/remote/server/sources.json')).status, 404);
   assert.equal((await post('/api/tv/poll', {}, { 'X-Bangumi-TV': 'not-authorized' })).status, 401);
   assert.equal((await fetch(base + '/api/controller/action', { method: 'POST', body: 'not-json' })).status, 415);

@@ -274,6 +274,15 @@ provider. A movie may have just one entry such as 正片. Direct video URLs
 from API rules go through the Mac stream checks and proxy without a WebView.
 The TV, phone, queue and history use the same selection workflow for every title.
 
+After a search with multiple categories, select a filter such as **电影** or
+**剧集** on the phone or TV widget 0.6.9+. **全部** restores all results.
+Counts include separate matches from different providers. Filtering runs on
+the device and survives returning from the episode list until your next search.
+The Mac uses provider category and year when available, with limited fallbacks
+for known anime sources and explicit title markers. **未分类** keeps ambiguous
+matches available. Rebuild the Kazumi worker after upgrading from an older
+release to include the `searchMetadata` capability.
+
 The 2026-10-10 original-Kazumi audit of AGE, 7sefun, ezdmw and DM84 passed
 4/4, 3/4, 2/4 and 1/4 of the four requested first-episode checks respectively.
 AGE is the primary; new ezdmw is only a limited backup for Frieren and Ave Mujica.

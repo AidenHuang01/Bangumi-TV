@@ -16,6 +16,26 @@ import 'danmaku_bridge.dart';
 const upstreamCommit = '4e821e48282d0e8e3753fd6266bb1d15e4dc0f02';
 const upstreamVersion = '2.3.8';
 
+// Kazumi keeps one matched JSON fragment for each accepted API search item.
+// Extract only catalogue labels here. The full row can include playback URLs.
+Map<String, String> searchMetadata(String fragment) {
+  try {
+    final row = jsonDecode(fragment);
+    if (row is Map) {
+      final type = row['type_name'];
+      final year = row['vod_year']?.toString();
+      return {
+        if (type is String && type.length <= 40) 'typeName': type,
+        if (year != null && RegExp(r'^[12][0-9]{3}$').hasMatch(year))
+          'year': year,
+      };
+    }
+  } on FormatException {
+    // Metadata is optional. Keep the original result selectable.
+  }
+  return {};
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
@@ -113,7 +133,13 @@ class CoreWorker {
           'upstreamCommit': upstreamCommit,
           'upstreamVersion': upstreamVersion,
           'parser': 'VideoWebviewAppleImpl',
-          'capabilities': ['search', 'chapters', 'resolve', 'danmaku'],
+          'capabilities': [
+            'search',
+            'searchMetadata',
+            'chapters',
+            'resolve',
+            'danmaku',
+          ],
           'danmaku': {'configured': danmaku.configured},
           'resolving': resolving,
         });
@@ -182,15 +208,16 @@ class CoreWorker {
             }
             final trace = await plugin.traceSearch(query, cancelToken: cancel);
             respond(200, {
-              'items': trace.response.data
-                  .take(80)
-                  .map(
-                    (item) => {
-                      'title': item.name,
-                      'source': sourceReference(item.src, plugin),
-                    },
-                  )
-                  .toList(),
+              'items': [
+                for (final entry in trace.response.data.take(80).indexed)
+                  {
+                    'title': entry.$2.name,
+                    'source': sourceReference(entry.$2.src, plugin),
+                    if (plugin.searchMode == 'api' &&
+                        entry.$1 < trace.matchedFragments.length)
+                      ...searchMetadata(trace.matchedFragments[entry.$1]),
+                  },
+              ],
             });
           } else {
             final trace = await plugin.traceChapters(

@@ -35,6 +35,10 @@ h1 { font-size: 48px; line-height: 1.08; letter-spacing: -1px; font-weight: 600;
 .providers { display: flex; flex-wrap: wrap; margin-top: 22px; }
 .providers button { margin: 0 12px 12px 0; padding: 10px 18px; font-size: 18px; }
 .providers .selected { border-color: #7de4c4; color: #7de4c4; }
+#search-filters { display: flex; flex-wrap: wrap; }
+#search-filters button { border-radius: 26px; font-size: 20px; padding: 10px 20px; margin: 4px 14px 14px 0; }
+#search-filters [aria-pressed=true] { background: #7de4c4; color: #10251d; font-weight: 650; }
+#search-results [hidden] { display: none !important; }
 #search-status, #episodes-status { color: #aebecb; white-space: pre-line; line-height: 1.5; font-size: 19px; }
 .search-card { min-height: 140px; }
 .episode-buttons { display: flex; flex-wrap: wrap; margin-bottom: 25px; }

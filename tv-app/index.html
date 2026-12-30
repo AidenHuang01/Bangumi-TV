@@ -27,8 +27,9 @@
       <div class="search-row"><label for="search-query">Title</label><input id="search-query" type="text" value="葬送的芙莉莲" maxlength="100" autocomplete="off"><button id="search-anime" class="primary">Search</button></div>
       <div id="providers" class="providers"><button id="all-providers" class="selected">All sources</button></div>
       <p id="search-status" role="status">Choose a title and search. Source availability varies.</p>
-      <section class="recent-panel" aria-labelledby="recent-heading"><h2 id="recent-heading">最近播放</h2><p id="recent-status">最多保留 10 部，点击片名快速搜索。</p><div id="recent-list" class="recent-list"></div></section>
+      <div id="search-filters" role="group" aria-label="按类型筛选"></div>
       <div id="search-results" class="cards"></div>
+      <section class="recent-panel" aria-labelledby="recent-heading"><h2 id="recent-heading">最近播放</h2><p id="recent-status">最多保留 10 部，点击片名快速搜索。</p><div id="recent-list" class="recent-list"></div></section>
     </section>
     <section id="episodes-view" class="hidden">
       <div class="section-heading"><h2 id="anime-title"></h2><button id="back-results">Back to results</button></div>
@@ -71,6 +72,7 @@
     </div>
   </section>
   <script src="danmaku.js"></script>
+  <script src="search-filters.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -22,6 +22,22 @@ test('default providers load the curated, ranked snapshot and omit unavailable r
   } finally { await discovery.close(); }
 });
 
+test('classification keeps unknown titles and distinguishes series, anime and extras across sources', async t => {
+  const discovery = createDiscovery({ rules: [{ id: 'AGE' }, { id: 'skr' }, { id: 'baofeng' }], core: {
+    async search({ id }) {
+      if (id === 'AGE') return [{ title: '葬送的芙莉莲', source: 'a' }];
+      if (id === 'skr') return [{ title: '某作品 第二季', source: 'b' }, { title: '某作品', source: 'c' }];
+      return ['欧美剧', '日韩动漫', '大陆综艺', '纪录片', '短剧', '电影解说', '喜剧片'].map((typeName, i) =>
+        ({ title: '某作品', source: String(i), typeName }));
+    },
+    async close() {}
+  } });
+  t.after(() => discovery.close());
+  const { items } = await discovery.search('某作品');
+  assert.deepEqual(items.map(item => item.category),
+    ['动漫', '剧集', '未分类', '剧集', '动漫', '综艺', '纪录片', '短剧', '解说', '电影']);
+});
+
 test('one search starts every default provider and validates direct HLS without a WebView', async t => {
   const requested = [], probed = [];
   const discovery = createDiscovery({ core: {
@@ -72,7 +88,7 @@ test('MacCMS rules use opaque IDs, preserve multiple roads and probe MP4 in the 
     }
     if (searchParams.get('ac') === 'videolist') {
       assert.equal(searchParams.get('wd'), 'A & B');
-      return textResponse(url, JSON.stringify({ list: [{ vod_id: 100, vod_name: 'A & B' }] }));
+      return textResponse(url, JSON.stringify({ list: [{ vod_id: 100, vod_name: 'A & B', type_name: '剧情片', vod_year: 2001 }] }));
     }
     assert.equal(searchParams.get('ac'), 'detail');
     assert.equal(searchParams.get('ids'), '100');
@@ -85,6 +101,8 @@ test('MacCMS rules use opaque IDs, preserve multiple roads and probe MP4 in the 
   const result = await discovery.search('A & B');
   assert.equal(result.items.length, 3);
   for (const match of result.items) {
+    assert.equal(match.category, '电影');
+    assert.equal(match.year, '2001');
     const show = await discovery.show(match.id);
     assert.deepEqual(show.roads.map(r => [r.name, ...r.episodes.map(e => e.name)]), [['HD', '正片'], ['SD', '1', '2']]);
     const selection = discovery.selection(show.roads[0].episodes[0].id);

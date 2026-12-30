@@ -94,6 +94,30 @@ test('API source IDs stay opaque through search and chapter request templates', 
   assert.deepEqual(await core.chapters(rule, items[0].source), []);
 });
 
+test('Kazumi catalogue metadata separates films from extras without another provider call or leaking source data', async t => {
+  const rule = { id: 'liangzi', chapterMode: 'api', baseURL: 'https://source.example/' };
+  const operations = [];
+  const core = createKazumiClient({ baseURL: 'http://127.0.0.1:8789/', token,
+    fetcher: async url => {
+      operations.push(url.pathname);
+      return response({ items: [
+        { title: '哈利波特', source: '100', typeName: '奇幻片', year: '2001', vod_play_url: 'https://private.example/' },
+        { title: '哈利波特', source: '101', typeName: '欧美剧', year: '2026' },
+        { title: '哈利波特【电影解说】', source: '102', typeName: '动作片' },
+        { title: '哈利波特', source: '103', typeName: '预告片' },
+        { title: '哈利波特', source: '104', typeName: '<script>', year: 'https://private.example/' }
+      ] });
+    } });
+  const discovery = createDiscovery({ core, rules: [rule] });
+  t.after(() => discovery.close());
+  const result = await discovery.search('哈利波特');
+  assert.deepEqual(operations, ['/search']);
+  assert.deepEqual(result.items.map(item => item.category), ['电影', '剧集', '解说', '预告 / 花絮', '未分类']);
+  assert.equal(result.items[0].year, '2001');
+  assert.equal(result.items[1].typeName, '欧美剧');
+  assert.doesNotMatch(JSON.stringify(result), /private\.example|<script>|"source":|vod_play_url/);
+});
+
 test('health must prove the pinned original native parser; extraction rejects header injection', async () => {
   const core = createKazumiClient({ baseURL: 'http://127.0.0.1:8789/', token,
     fetcher: async url => response(url.pathname === '/health' ? { ...health, upstreamCommit: 'wrong' } :

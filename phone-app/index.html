@@ -55,14 +55,15 @@
       <nav aria-label="Controller views"><button id="search-tab" class="selected">Find titles</button><button id="queue-tab">Queue <span id="queue-count">0</span></button><button id="reports-tab">源测试</button></nav>
       <section id="search-panel">
         <form id="search-form" class="panel"><label for="query">Title</label><div class="input-row"><input id="query" type="search" maxlength="100" autocomplete="off" value="葬送的芙莉莲" placeholder="Search by title…" required><button id="search-button" class="primary">Search</button></div><label for="provider">Search source</label><select id="provider"><option value="all">All sources</option></select></form>
-        <section class="panel recent-panel" aria-labelledby="recent-heading"><h2 id="recent-heading">最近播放</h2><p id="recent-status" class="hint">最多保留 10 部，点击片名快速搜索。</p><div id="recent-list" class="recent-list"></div></section>
         <p id="search-status" class="hint" role="status">Choose a title, then an episode.</p>
+        <div id="search-filters" role="group" aria-label="按类型筛选"></div>
         <div id="results"></div>
         <section id="episodes-panel" hidden>
           <button id="back-results" class="text-button">← Back to results</button><h2 id="show-title"></h2><p id="show-status" class="hint" role="status"></p>
           <p id="show-memory" class="watch-memory" role="status" hidden></p>
           <label for="road">Playback source</label><select id="road"></select><div class="section-heading episode-heading"><span id="episode-count"></span><button id="queue-all">Queue this source</button></div><div id="episodes"></div>
         </section>
+        <section class="panel recent-panel" aria-labelledby="recent-heading"><h2 id="recent-heading">最近播放</h2><p id="recent-status" class="hint">最多保留 10 部，点击片名快速搜索。</p><div id="recent-list" class="recent-list"></div></section>
       </section>
       <section id="queue-panel" hidden>
         <div class="section-heading"><h2>Up next</h2><button id="clear-queue" class="text-button">Clear queue</button></div>
@@ -82,6 +83,7 @@
   </main>
   <script src="/vendor/hls.min.js"></script>
   <script src="/shared/danmaku.js"></script>
+  <script src="/tv/search-filters.js"></script>
   <script src="/remote/app.js"></script>
 </body>
 </html>

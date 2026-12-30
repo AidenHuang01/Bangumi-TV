@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
 import { requestUpstream, validateRemoteURL } from './upstream.mjs';
 import { createResolver, sourceFailure } from './resolver.mjs';
+import { searchMetadata } from './search-metadata.mjs';
 
 export const userAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -133,7 +134,7 @@ export function createDiscovery({ upstream = requestUpstream, rules, resolver: c
       const config = rule.searchApiConfig;
       const data = JSON.parse(await fetchRule(rule, templateRequest(config.request, { keyword: query })));
       matches = jsonPath(data, config.listPath).map(node => ({ title: String(jsonPath(node, config.namePath)[0] || ''),
-        source: String(jsonPath(node, config.sourcePath)[0] ?? '') }));
+        source: String(jsonPath(node, config.sourcePath)[0] ?? ''), typeName: node?.type_name, year: node?.vod_year }));
     } else {
       const html = await fetchRule(rule, { url: rule.searchURL.replace(/@keyword/g, encodeURIComponent(query)), method: rule.usePost ? 'POST' : 'GET' });
       const dom = new JSDOM(html), doc = dom.window.document;
@@ -145,7 +146,8 @@ export function createDiscovery({ upstream = requestUpstream, rules, resolver: c
       } finally { dom.window.close(); }
     }
     return matches.filter(item => item.title && item.source).slice(0, 80).map(item => ({
-      id: remember({ type: 'show', rule, ...item }), title: item.title, provider: rule.id
+      id: remember({ type: 'show', rule, title: item.title, source: item.source }),
+      title: item.title, provider: rule.id, ...searchMetadata(item, rule.id)
     }));
   }
   async function resolveSelection(episode) {

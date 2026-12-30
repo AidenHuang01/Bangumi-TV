@@ -384,8 +384,11 @@
       row.append(title, actions); $('episodes').appendChild(row);
     });
   }
-  async function openShow(item) {
+  let selectedResult;
+  async function openShow(item, card) {
+    selectedResult = card;
     const generation = ++requestGeneration;
+    $('search-filters').hidden = true;
     $('results').hidden = true; $('episodes-panel').hidden = false;
     $('search-form').hidden = true; $('search-status').hidden = true;
     $('show-title').textContent = item.title + ' / ' + item.provider; $('show-status').textContent = 'Loading episodes…';
@@ -402,6 +405,8 @@
   }
   $('search-form').onsubmit = async event => {
     event.preventDefault(); const generation = ++searchGeneration; requestGeneration++;
+    selectedResult = null;
+    $('search-filters').textContent = ''; $('search-filters').hidden = false;
     $('search-button').disabled = true; $('episodes-panel').hidden = true; $('results').hidden = false; $('results').textContent = '';
     $('search-status').textContent = 'Searching sources…';
     try {
@@ -410,20 +415,23 @@
       $('search-status').textContent = (result.items.length ? 'Choose a result.' : 'No results. Try another title or source.') + '\n' +
         result.providers.map(provider => provider.provider + ': ' + (provider.error || provider.count + ' results')).join(' · ');
       result.items.forEach(item => {
-        const card = button('', async () => { try { await openShow(item); } catch (error) { $('show-status').textContent = error.message; } }, 'result');
+        const card = button('', async () => { try { await openShow(item, card); } catch (error) { $('show-status').textContent = error.message; } }, 'result');
         const title = document.createElement('strong'); title.textContent = item.title;
-        const provider = document.createElement('span'); provider.textContent = item.provider;
+        const provider = document.createElement('span'); provider.textContent = window.BangumiSearch.caption(item);
         const cover = document.createElement('img'); cover.className = 'cover'; cover.alt = ''; cover.loading = 'lazy';
         cover.src = '/api/covers/' + item.id; cover.onerror = () => { cover.hidden = true; };
         const info = document.createElement('div'); info.append(title, provider);
         card.append(cover, info); $('results').appendChild(card);
       });
+      window.BangumiSearch.filters($('search-filters'), $('results'), result.items);
     } catch (error) { if (generation === searchGeneration) $('search-status').textContent = error.message; }
     finally { if (generation === searchGeneration) $('search-button').disabled = false; }
   };
   $('back-results').onclick = () => {
     requestGeneration++; show = null; $('episodes-panel').hidden = true; $('results').hidden = false;
     $('search-form').hidden = false; $('search-status').hidden = false;
+    $('search-filters').hidden = false;
+    if (selectedResult) selectedResult.focus();
   };
   $('road').onchange = renderEpisodes;
   $('queue-all').onclick = async () => {

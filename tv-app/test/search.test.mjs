@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+const filters = await readFile(new URL('../search-filters.js', import.meta.url), 'utf8');
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 function setup(t, fixtures = {}) {
   const dom = new JSDOM(html, { url: 'http://127.0.0.1:8787/', runScripts: 'outside-only' });
@@ -23,13 +24,14 @@ function setup(t, fixtures = {}) {
       requests.push(this);
       if (this.url.includes('/api/resolve/')) return;
       this.respond(this.url.endsWith('/api/recent') ? { items: recent } :
-        this.url.includes('/api/search?') ? { items: [{ id, title: '葬送的芙莉莲', provider: 'moonci' }], providers: [{ provider: 'moonci', count: 1 }] } :
+        this.url.includes('/api/search?') ? { items: fixtures.items || [{ id, title: '葬送的芙莉莲', provider: 'moonci' }], providers: [{ provider: 'moonci', count: 1 }] } :
         this.url.includes('/api/shows/') ? fixtures.show || { roads: [{ name: 'Source 1', episodes: [{ id: episodeId, name: '第01话' }] }] } :
         this.url.includes('/api/providers') ? { providers: [{ id: 'moonci', name: 'moonci' }] } : { items: [] });
     }
     respond(data, status = 200) { this.status = status; this.responseText = JSON.stringify(data); this.onload(); }
   }
   window.XMLHttpRequest = XHR;
+  window.eval(filters);
   window.eval(source);
   const $ = id => window.document.getElementById(id);
   function resolve() {
@@ -47,6 +49,31 @@ test('TV searches every provider without a category selection', t => {
   app.$('search-query').value = 'Example Series';
   app.$('search-anime').click();
   assert.ok(app.requests.some(request => request.url.endsWith('/api/search?q=Example%20Series&provider=all')));
+});
+
+test('TV filter focus, selected show and Back stay in the chosen category without a second search', t => {
+  const app = setup(t, { items: [
+    { id: 'film', title: '哈利波特', category: '电影', provider: 'baofeng' },
+    { id: 'series', title: '哈利波特', category: '剧集', typeName: '欧美剧', year: '2026', provider: 'liangzi' }
+  ] });
+  app.$('search-anime').click();
+  const bar = app.$('search-filters');
+  const list = app.$('search-results');
+  assert.equal(app.window.document.activeElement, bar.firstElementChild);
+  const calls = app.requests.length;
+  bar.lastElementChild.click();
+  assert.equal(app.requests.length, calls);
+  assert.ok(list.firstElementChild.hidden);
+  const series = list.querySelector('button:not([hidden])');
+  assert.match(series.textContent, /剧集 · 欧美剧 · 2026 · liangzi/);
+  series.click();
+  assert.ok(app.requests.at(-1).url.endsWith('/api/shows/series'));
+  app.key(10009);
+  assert.equal(app.window.document.activeElement, series);
+  assert.equal(bar.querySelector('[aria-pressed=true]').textContent, '剧集 1');
+  app.$('search-anime').click();
+  assert.equal(bar.querySelector('[aria-pressed=true]').textContent, '全部 2');
+  assert.equal(list.querySelectorAll('[hidden]').length, 0);
 });
 
 test('TV recent title searches all sources using remote-focusable buttons', t => {

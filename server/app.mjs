@@ -19,7 +19,7 @@ import { createTVCompatibility } from './lib/tv-compatibility.mjs';
 import { createRecentHistory, sameEpisode } from './lib/recent-history.mjs';
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
-const allowedFiles = new Set(['index.html', 'style.css', 'app.js', 'danmaku.js', 'defaults.js', 'icon.svg']);
+const allowedFiles = new Set(['index.html', 'style.css', 'app.js', 'danmaku.js', 'search-filters.js', 'defaults.js', 'icon.svg']);
 const videoExtensions = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv']);
 
 async function inside(root, filename) {
