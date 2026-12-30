@@ -49,7 +49,7 @@ export function upstreamHeaders(url, { source = {}, range, body, contentType } =
 }
 
 // Pin the checked address so DNS cannot change between validation and connection.
-export async function requestUpstream(input, { source = {}, method = 'GET', range, signal, body, contentType }, redirects = 0) {
+export async function requestUpstream(input, { source = {}, method = 'GET', range, signal, body, contentType, agents }, redirects = 0) {
   signal?.throwIfAborted();
   const url = validateRemoteURL(input);
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
@@ -63,7 +63,7 @@ export async function requestUpstream(input, { source = {}, method = 'GET', rang
   const upstream = await new Promise((resolve, reject) => {
     const transport = url.protocol === 'https:' ? https : http;
     const request = transport.request(url, {
-      method, headers, signal,
+      method, headers, signal, agent: agents?.[url.protocol],
       lookup: (_hostname, _options, callback) => callback(null, address.address, address.family)
     }, resolve);
     request.setTimeout(30000, () => request.destroy(new Error('Source timed out')));
@@ -75,7 +75,7 @@ export async function requestUpstream(input, { source = {}, method = 'GET', rang
     if (redirects >= 5) throw new Error('Too many source redirects');
     const asGet = upstream.statusCode === 303 || ([301, 302].includes(upstream.statusCode) && method === 'POST');
     return requestUpstream(new URL(upstream.headers.location, url).href,
-      { source, method: asGet ? 'GET' : method, range, signal,
+      { source, method: asGet ? 'GET' : method, range, signal, agents,
         body: asGet ? undefined : body, contentType }, redirects + 1);
   }
   return { stream: upstream, url: url.href, status: upstream.statusCode, headers: upstream.headers };

@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { createApp } from '../app.mjs';
 import { parseRange } from '../lib/media.mjs';
 import { createReferences, rewriteManifest } from '../lib/hls.mjs';
+import { createHlsBuffer } from '../lib/hls-buffer.mjs';
 import { isPrivateAddress, validateRemoteURL, requestUpstream } from '../lib/upstream.mjs';
 
 test('byte ranges preserve exact bytes and reject unsatisfiable/multipart ranges', () => {
@@ -44,7 +45,7 @@ test('remote URL validation prevents local network proxying', async () => {
   await assert.rejects(requestUpstream('http://127.0.0.1/video', { source: { url: 'http://127.0.0.1/video' } }), /private network/);
 });
 
-async function fixture(t, upstream) {
+async function fixture(t, upstream, hlsReadAhead = false) {
   const directory = await mkdtemp(path.join(tmpdir(), 'bangumi-tv-test-'));
   const mediaDir = path.join(directory, 'media'); await mkdir(mediaDir);
   await writeFile(path.join(mediaDir, 'Episode.mp4'), '0123456789');
@@ -54,7 +55,7 @@ async function fixture(t, upstream) {
     { id: 'hls', title: 'HLS source', url: 'https://source.example/master.m3u8', referer: 'https://source.example/', cookie: 'secret=private', format: 'hls' },
     { id: 'mp4', title: 'MP4 source', url: 'https://source.example/video.mp4' }
   ] }));
-  const server = createApp({ mediaDir, sourcesFile, upstream });
+  const server = createApp({ mediaDir, sourcesFile, upstream, hlsReadAhead });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     server.closeAllConnections();
@@ -118,6 +119,106 @@ test('HLS playlist, signed segment and key requests are served through the Mac',
   assert.equal(head.headers.get('content-length'), String(Buffer.byteLength(playlist)));
   assert.equal(await head.text(), '');
   assert.equal((await fetch(base + segmentPath + 'tampered')).status, 403);
+});
+
+const vod = names => '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n#EXT-X-MAP:URI="init.mp4"\n' +
+  names.map(name => '#EXTINF:2,\n' + name).join('\n') + '\n#EXT-X-ENDLIST\n';
+const response = (url, data) => ({ url, status: 200, stream: Readable.from([Buffer.from(data)]),
+  headers: { 'content-length': String(data.length), 'content-type': 'application/octet-stream' } });
+
+test('VOD prefetch starts at playback, preserves ranges and skips keys, init maps and ambiguous repeated segments', async t => {
+  const requests = [];
+  const { base } = await fixture(t, async (url, { source }) => {
+    assert.equal(source.referer, 'https://source.example/');
+    const name = new URL(url).pathname.slice(1);
+    requests.push(name);
+    return response(url, name === 'master.m3u8' ? vod(['a.ts', 'ad.ts', 'b.ts', 'ad.ts', 'c.ts']) : '0123456789');
+  }, true);
+  const manifest = await (await fetch(base + '/stream/remote-hls')).text();
+  const segments = manifest.split('\n').filter(line => line.startsWith('/stream/'));
+  assert.deepEqual(requests, ['master.m3u8']);
+  await fetch(base + segments[0], { method: 'HEAD' });
+  assert.deepEqual(requests, ['master.m3u8', 'a.ts']);
+  assert.equal(await (await fetch(base + segments[0])).text(), '0123456789');
+  const partial = await fetch(base + segments[2], { headers: { Range: 'bytes=2-5' } });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('content-range'), 'bytes 2-5/10');
+  assert.equal(await partial.text(), '2345');
+  assert.equal(await (await fetch(base + segments[4])).text(), '0123456789');
+  assert.equal((await fetch(base + segments[4], { headers: { Range: 'bytes=99-' } })).status, 416);
+  assert.deepEqual(requests.sort(), ['a.ts', 'a.ts', 'b.ts', 'c.ts', 'master.m3u8']);
+  const { hlsBuffer } = await (await fetch(base + '/api/health')).json();
+  assert.ok(hlsBuffer.hits >= 2);
+  assert.equal(hlsBuffer.bytes, 20);
+});
+
+test('invalid or failed speculative downloads fall back to the original on-demand proxy', async t => {
+  const { base } = await fixture(t, async (url, { agents }) => {
+    if (url.endsWith('master.m3u8')) return response(url, vod(['a', 'b', 'c', 'd']));
+    if (!agents) return response(url, 'original');
+    if (url.endsWith('/b')) throw new Error('timeout');
+    const result = response(url, 'partial');
+    if (url.endsWith('/c')) result.headers['content-length'] = '99';
+    else result.status = 403;
+    return result;
+  }, true);
+  const manifest = await (await fetch(base + '/stream/remote-hls')).text();
+  for (const path of manifest.split('\n').filter(line => line.startsWith('/stream/'))) {
+    assert.equal(await (await fetch(base + path)).text(), 'original');
+  }
+  const { hlsBuffer } = await (await fetch(base + '/api/health')).json();
+  assert.equal(hlsBuffer.failures, 3);
+  assert.equal(hlsBuffer.bytes, 0);
+});
+
+test('HLS read-ahead joins in-flight work, caps parallelism and cancels the old window on seek or close', async t => {
+  const pending = [];
+  const buffer = createHlsBuffer((url, { signal }) => new Promise((resolve, reject) => {
+    pending.push({ url, signal, finish: () => resolve(response(url, 'cached')) });
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }), { parallel: 2, ahead: 4 });
+  t.after(() => buffer.close());
+  const source = { id: 'one' }, base = 'https://example.test/';
+  const playlist = vod(Array.from({ length: 20 }, (_, i) => String(i)));
+  buffer.remember(source.id, base, playlist);
+  assert.equal(buffer.take(source, base + '0'), null);
+  assert.equal(pending.length, 2);
+  assert.equal(buffer.take({ id: 'another' }, base + '1'), null);
+  const waiting = buffer.take(source, base + '1');
+  assert.equal(pending.length, 2);
+  pending[0].finish();
+  assert.equal((await waiting).bytes.toString(), 'cached');
+  assert.equal(pending.length, 3);
+  assert.equal(buffer.status().joined, 1);
+  buffer.take(source, base + '11');
+  assert.ok(pending[1].signal.aborted && pending[2].signal.aborted);
+  assert.equal(buffer.status().bytes, 0);
+  assert.deepEqual(pending.slice(3).map(job => job.url), [base + '12', base + '13']);
+  buffer.close();
+  assert.ok(pending.every(job => job.signal.aborted));
+  assert.equal(buffer.status().running, 0);
+});
+
+test('no speculation for live, byte-range or master playlists and bounded segment memory for VOD', async t => {
+  const base = 'https://example.test/', source = { id: 'one' }, calls = [];
+  const buffer = createHlsBuffer(async url => {
+    calls.push(url);
+    return response(url, '1234');
+  }, { parallel: 4, maxSegment: 4, maxBytes: 8 });
+  t.after(() => buffer.close());
+  const text = vod(['a', 'b', 'c', 'd', 'e']);
+  for (const skip of [text.replace('#EXT-X-ENDLIST', ''), text.replace('#EXTINF:2,', '#EXT-X-BYTERANGE:4@0'),
+    text.replace('#EXTINF:2,', '#EXT-X-STREAM-INF:BANDWIDTH=100')]) {
+    buffer.remember(source.id, base, skip);
+    buffer.take(source, base + 'a');
+    assert.equal(calls.length, 0);
+  }
+  buffer.remember(source.id, base, text);
+  buffer.take(source, base + 'a');
+  await buffer.take(source, base + 'b');
+  await buffer.take(source, base + 'c');
+  assert.equal(buffer.status().bytes, 8);
+  assert.equal(calls.length, 2);
 });
 
 test('remote MP4 forwards upstream range metadata and exact content', async t => {

@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
-import { mimeTypes, serveFile } from './lib/media.mjs';
+import { mimeTypes, parseRange, serveFile } from './lib/media.mjs';
 import { createReferences, rewriteManifest } from './lib/hls.mjs';
+import { createHlsBuffer } from './lib/hls-buffer.mjs';
 import { requestUpstream, validateRemoteURL, isPrivateAddress } from './lib/upstream.mjs';
 import { createDiscovery, readBody } from './lib/discovery.mjs';
 import { createController } from './lib/controller.mjs';
@@ -43,11 +44,13 @@ export function createApp({
   acquireKazumiDanmaku,
   acquireDanmaku = acquireKazumiDanmaku,
   prefetchDanmaku = () => {},
+  hlsReadAhead = false,
   autoDanmakuOptions = {},
   recentHistory = createRecentHistory({ file: null }),
   tvCompatibilityOptions = {}
 } = {}) {
   const references = createReferences(randomBytes(32));
+  const hlsBuffer = hlsReadAhead ? createHlsBuffer(upstream) : null;
   const metrics = { activeTransfers: 0, requests: 0, bytesSent: 0 };
   const tvCompatibility = createTVCompatibility({
     ...tvCompatibilityOptions,
@@ -117,6 +120,24 @@ export function createApp({
     res.on('close', abort);
     try {
       const isPlaylistURL = /\.m3u8(?:\?|$)/i.test(remoteURL) || (remoteURL === item.url && item.format === 'hls');
+      if (hlsBuffer && item.format === 'hls' && !isPlaylistURL && req.method === 'GET') {
+        const cached = await hlsBuffer.take(item, remoteURL);
+        if (controller.signal.aborted) return;
+        if (cached) {
+          const size = cached.bytes.length;
+          const range = parseRange(req.headers.range, size);
+          if (range === false) {
+            res.writeHead(416, { 'Content-Range': 'bytes */' + size });
+            return res.end();
+          }
+          const bytes = range ? cached.bytes.subarray(range.start, range.end + 1) : cached.bytes;
+          if (range) res.setHeader('Content-Range', 'bytes ' + range.start + '-' + range.end + '/' + size);
+          res.writeHead(range ? 206 : 200, { 'Content-Type': cached.type, 'Accept-Ranges': 'bytes',
+            'Content-Length': bytes.length, 'Cache-Control': 'no-store' });
+          metrics.bytesSent += bytes.length;
+          return res.end(bytes);
+        }
+      }
       const result = await upstream(remoteURL, {
         source: item, method: 'GET',
         range: isPlaylistURL ? undefined : req.headers.range, signal: controller.signal
@@ -129,8 +150,10 @@ export function createApp({
       }
       if (isManifest && result.status !== 416) {
         const body = await readBody(result, 2 * 1024 * 1024);
-        const text = rewriteManifest(body.toString('utf8'), result.url, url =>
+        const manifest = body.toString('utf8');
+        const text = rewriteManifest(manifest, result.url, url =>
           `/stream/${item.id}/ref/${references.encode(item.id, url)}` + (/\.m3u8(?:\?|$)/i.test(url) ? '.m3u8' : ''));
+        if (req.method === 'GET') hlsBuffer?.remember(item.id, result.url, manifest);
         res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl',
           'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-store' });
         res.end(req.method === 'HEAD' ? undefined : text);
@@ -259,7 +282,7 @@ export function createApp({
         name: 'Bangumi TV POC', version: '0.4.0', playback: 'original', kazumiSearch: true, phoneController: true,
         animeBackend: discovery.engineInfo ? await discovery.engineInfo() : { engine: 'custom' },
         danmaku: { engine: danmaku.status().engine, configured: danmaku.status().configured },
-        tvCompatibility: tvCompatibility.status(), uptimeSeconds: Math.round(process.uptime()), ...metrics
+        tvCompatibility: tvCompatibility.status(), hlsBuffer: hlsBuffer?.status(), uptimeSeconds: Math.round(process.uptime()), ...metrics
       });
       if (pathname === '/api/providers') return json(res, 200, { providers: await discovery.providers() });
       if (pathname === '/api/recent') return json(res, 200, { items: await recentHistory.list() });
@@ -341,6 +364,7 @@ export function createApp({
   });
   server.requestTimeout = 0; // Long videos are expected; upstream inactivity has its own timeout.
   server.on('close', () => {
+    hlsBuffer?.close();
     automaticDanmaku.close();
     controller.close();
     tvCompatibility.close().catch(error => console.error('TV cache shutdown: ' + error.message));

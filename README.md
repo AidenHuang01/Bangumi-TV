@@ -107,8 +107,21 @@ MP4s, the Mac copies the first video/audio tracks into a complete MPEG-TS HLS VO
 before sending Play to the TV. There is no video/audio re-encoding or resolution
 change. This bypasses AVPlay's `PLAYER_ERROR_INVALID_STATE` seeking failure seen
 with Lycoris Recoil's original MP4 on the 2019 Samsung TV. Original HLS sources
-continue through the existing proxy. The phone's own episode player still uses
+continue through the Mac proxy. The phone's own episode player still uses
 the original source; watching the current TV video uses its prepared HLS.
+
+For on-demand HLS, the production server starts reading ahead when the player
+requests a media segment. It fetches up to four segments concurrently, with a
+window of 30 following segments and a 96 MiB budget for segment data. It keeps
+the original bytes, follows seeks and releases the window after two minutes
+without segment requests. Failed or oversized downloads fall back to on-demand
+requests. Live playlists, byte-range playlists, keys and init maps stay on
+the normal proxy path. The daily source audit leaves read-ahead disabled.
+
+The `hlsBuffer` field in `GET /api/health` reports cached bytes, background
+downloads in progress, completed cache hits, joins to pending downloads,
+misses and failures. It contains no media URLs. A slow source can still stall
+playback when sustained download throughput is lower than the video's bitrate.
 
 FFmpeg is required on the Mac (`brew install ffmpeg`); `FFMPEG` can override its
 executable path. Initial MP4 playback downloads/repackages the complete episode

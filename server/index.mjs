@@ -53,6 +53,7 @@ const danmaku = createDanmaku({ ...settings.dandan, core, provider: danmuProvide
       message: (danmuService.official ? '官方弹弹play API＋关联弹幕补充：' : '弹弹play＋巴哈姆特关联弹幕：') + '选集后后台合并、去重并同步电视／手机，Mac 不打开播放器或下载视频。' } : undefined,
   coreConfigured: core ? (await core.health()).danmaku?.configured === true : false });
 const app = createApp({ mediaDir: process.env.MEDIA_DIR, sourcesFile: process.env.SOURCES_FILE, discovery, kazumiCache,
+  hlsReadAhead: true,
   automaticCache: officialEnabled || !danmuProvider ? automaticCache : { list: async () => ({ items: [] }) },
   acquireDanmaku: officialEnabled ? acquireOfficial : danmuProvider ? createHeadlessAcquirer({ provider: danmuProvider, cache: automaticCache }) : undefined,
   prefetchDanmaku: selection => !officialEnabled && danmaku.status().enabled ? danmuProvider?.prefetch(selection) : undefined,
