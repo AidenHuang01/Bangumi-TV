@@ -215,7 +215,7 @@
     $('last-watched').hidden = !latest;
     $('last-watched').textContent = latest ? '上次播放：《' + latest.title + '》 · ' + (latest.episode || '集数未记录') + '。点击下方最近播放可快速搜索。' : '';
     const signature = JSON.stringify(items);
-    $('recent-status').textContent = items.length ? '点击番名，在所有来源中快速搜索。' : '播放番剧后会显示在这里，最多保留 10 部。';
+    $('recent-status').textContent = items.length ? '点击片名，在所有来源中快速搜索。' : '播放后会显示在这里，最多保留 10 部。';
     if (signature === recentSignature) return;
     recentSignature = signature;
     $('recent-list').textContent = '';
@@ -272,7 +272,7 @@
     const signature = JSON.stringify(value.queue);
     if (signature !== queueSignature) {
       queueSignature = signature; $('queue').textContent = '';
-      if (!value.queue.length) { const empty = document.createElement('p'); empty.className = 'hint'; empty.textContent = 'Your queue is empty. Add episodes from Find anime.'; $('queue').appendChild(empty); }
+      if (!value.queue.length) { const empty = document.createElement('p'); empty.className = 'hint'; empty.textContent = 'Your queue is empty. Add episodes from Find titles.'; $('queue').appendChild(empty); }
       value.queue.forEach((item, index) => {
         const row = document.createElement('div'); row.className = 'queue-item';
         const title = document.createElement('p'); title.textContent = (index + 1) + '. ' + item.title;
@@ -395,7 +395,7 @@
     if (generation !== requestGeneration) return;
     show = value;
     $('show-memory').hidden = !value.lastPlayed && !value.memoryUnavailable;
-    $('show-memory').textContent = value.memoryUnavailable ? '暂时无法读取观看记忆，不影响选集。' : value.lastPlayed ? '这部番上次播放到：' + (value.lastPlayed.episode || '集数未记录') + '。不同来源的编号可能不同，请按集名确认。' : '';
+    $('show-memory').textContent = value.memoryUnavailable ? '暂时无法读取观看记忆，不影响选集。' : value.lastPlayed ? '上次播放到：' + (value.lastPlayed.episode || '集数未记录') + '。不同来源的编号可能不同，请按集名确认。' : '';
     value.roads.forEach((road, index) => { const option = document.createElement('option'); option.value = index; option.textContent = road.name; $('road').appendChild(option); });
     $('show-status').textContent = '播放目标由顶部模式选择。Queue 加入电视的待播列表。';
     $('queue-all').disabled = false; renderEpisodes();
@@ -496,7 +496,6 @@
     try {
       const result = await api('/api/providers');
       result.providers.forEach(provider => { const option = document.createElement('option'); option.value = provider.id; option.textContent = provider.name; $('provider').appendChild(option); });
-      if (result.providers.some(provider => provider.id === 'moonci')) $('provider').value = 'moonci';
     } catch (error) { $('search-status').textContent = error.message; }
   }
   init(); setInterval(updateState, 2000);

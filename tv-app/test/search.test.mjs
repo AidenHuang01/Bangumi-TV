@@ -42,6 +42,13 @@ function setup(t, fixtures = {}) {
 }
 const stream = { item: { title: '葬送的芙莉莲 · 第01话', streamPath: '/stream/anime-test', format: 'hls' } };
 
+test('TV searches every provider without a category selection', t => {
+  const app = setup(t);
+  app.$('search-query').value = 'Example Series';
+  app.$('search-anime').click();
+  assert.ok(app.requests.some(request => request.url.endsWith('/api/search?q=Example%20Series&provider=all')));
+});
+
 test('TV recent title searches all sources using remote-focusable buttons', t => {
   const app = setup(t);
   const recent = app.$('recent-list').querySelector('button'); assert.ok(recent);
@@ -61,7 +68,7 @@ test('TV opening reminds the last episode and focuses its marked episode without
   assert.match(app.$('recent-list').textContent, /上次播放：第08集/);
   app.$('recent-list').querySelector('button').click(); app.$('search-results').querySelector('button').click();
   assert.equal(app.$('show-memory').classList.contains('hidden'), false);
-  assert.match(app.$('show-memory').textContent, /这部番上次播放到：第08集/);
+  assert.match(app.$('show-memory').textContent, /上次播放到：第08集/);
   const marked = app.$('episode-roads').querySelector('.last-played');
   assert.match(marked.textContent, /第8话 · 上次播放/);
   assert.equal(app.window.document.activeElement, marked);

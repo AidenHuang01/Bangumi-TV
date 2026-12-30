@@ -57,6 +57,14 @@ async function playingTV(app, patch = {}) {
   return report;
 }
 
+test('phone starts on all sources for any title even if moonci is enabled', async t => {
+  const app = setup(t);
+  await app.settle();
+  app.$('query').value = 'Example Movie';
+  await app.$('search-form').onsubmit({ preventDefault() {} });
+  assert.ok(app.requests.some(({ path }) => path === '/api/search?q=Example%20Movie&provider=all'));
+});
+
 test('phone slider previews during dragging without requests or polling snapback, then seeks exactly once on release', async t => {
   const app = setup(t); await app.settle(); const report = await playingTV(app);
   const slider = app.$('seek-position');
@@ -271,7 +279,7 @@ test('phone opening shows the last episode even with TV offline and marks it on 
   assert.match(app.$('last-watched').textContent, /上次播放.*葬送的芙莉莲.*第08集/);
   assert.match(app.$('recent-list').textContent, /上次播放：第08集/);
   await app.episodes();
-  assert.match(app.$('show-memory').textContent, /这部番上次播放到：第08集/);
+  assert.match(app.$('show-memory').textContent, /上次播放到：第08集/);
   assert.equal(app.$('show-memory').hidden, false);
   assert.match(app.$('episodes').querySelector('.last-played').textContent, /第8话 · 上次播放/);
   app.$('road').value = '1'; app.$('road').onchange();

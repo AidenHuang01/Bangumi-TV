@@ -230,8 +230,8 @@ segment, rather than treating a reachable playlist as proof of playable video.
 Explicit CDN region-denial responses are reported without exposing response
 tokens or IP addresses; this POC does not bypass those restrictions.
 
-1. Open **Find anime** in the updated app. The test title is prefilled as
-   **葬送的芙莉莲**; it can be replaced with another title.
+1. Open **Find titles** (called **Find anime** on older TVs). Enter any title
+   in the same search box for anime, live-action series and movies.
 2. Choose **AGE** (verified through the real Kazumi core) or **All sources**, then
    **Search**. For the initial Frieren test, playback source 4 was successful.
 3. Select a result, a playback source and an episode. Resolution can take up to
@@ -267,8 +267,14 @@ through a bounded Mac cache. Exact title matching avoids assigning a sequel's
 poster to season 1. Missing or failed images use a local placeholder and do not
 block searching or playback. Metadata API: https://bangumi.github.io/api/.
 
-`server/rules/enabled.json` now controls the provider list and recommendation
-order: AGE, 7sefun, ezdmw, DM84. The 2026-10-10 original-Kazumi audit passed
+`server/rules/enabled.json` controls the provider list and order. **All sources**
+searches AGE, 7sefun, ezdmw, DM84, baofeng, ziyuan360, liangzi and skr together.
+Each match keeps its source so you can choose a different version or try another
+provider. A movie may have just one entry such as 正片. Direct video URLs
+from API rules go through the Mac stream checks and proxy without a WebView.
+The TV, phone, queue and history use the same selection workflow for every title.
+
+The 2026-10-10 original-Kazumi audit of AGE, 7sefun, ezdmw and DM84 passed
 4/4, 3/4, 2/4 and 1/4 of the four requested first-episode checks respectively.
 AGE is the primary; new ezdmw is only a limited backup for Frieren and Ave Mujica.
 See [the full availability report](reports/2026-10-10-rule-availability.md).

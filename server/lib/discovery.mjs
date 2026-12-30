@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { JSDOM } from 'jsdom';
 import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
-import { requestUpstream } from './upstream.mjs';
+import { requestUpstream, validateRemoteURL } from './upstream.mjs';
 import { createResolver, sourceFailure } from './resolver.mjs';
 
 export const userAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
@@ -52,6 +52,26 @@ export function templateRequest(config, variables) {
   return { url: url.href, method: config.method || 'GET' };
 }
 
+// Legacy counterpart of Kazumi's delimited API chapter format. Only the first
+// field separator divides the label and URL (a signed URL may also contain $).
+function delimitedRoads(data, config, baseURL) {
+  const field = path => String(jsonPath(data, path)[0] ?? '');
+  const names = field(config.roadNamesPath).split(config.roadSeparator);
+  return field(config.roadEpisodesPath).split(config.roadSeparator, 20).map((road, index) => ({
+    name: names[index]?.trim() || 'Source ' + (index + 1),
+    episodes: road.split(config.episodeSeparator, 500).flatMap((entry, i) => {
+      const split = entry.indexOf(config.fieldSeparator);
+      if (split < 0) return [];
+      const raw = entry.slice(split + config.fieldSeparator.length).trim();
+      if (!raw) return [];
+      try {
+        const url = validateRemoteURL(new URL(raw, baseURL)).href;
+        return [{ name: entry.slice(0, split).trim() || '第' + (i + 1) + '集', url }];
+      } catch { return []; }
+    })
+  }));
+}
+
 export async function loadRules() {
   const ruleNames = JSON.parse(await readFile(new URL('../rules/enabled.json', import.meta.url), 'utf8'));
   if (!Array.isArray(ruleNames) || !ruleNames.length || ruleNames.length > 80 ||
@@ -64,18 +84,24 @@ export async function loadRules() {
 export function createDiscovery({ upstream = requestUpstream, rules, resolver: customResolver, core } = {}) {
   const loaded = rules ? Promise.resolve(rules) : loadRules();
   const records = new Map(), streams = new Map(), pending = new Map();
-  const validator = core ? createResolver({ upstream }) : null;
-  const resolver = customResolver || (core ? {
+  const validator = createResolver({ upstream });
+  const resolver = customResolver || {
     async resolve(episode) {
+      const { rule, url } = episode;
+      const direct = rule.chapterMode === 'api' && rule.useWebview === false;
+      if (!direct && !core) return validator.resolve(episode);
       const started = Date.now();
-      const source = await core.resolve(episode);
+      // Direct API rules already returned the video. Keep the same DNS, TLS,
+      // playlist and first-segment checks without opening a player page.
+      const source = direct ? { url, userAgent: rule.userAgent || userAgent, referer: rule.referer || rule.baseURL }
+        : await core.resolve(episode);
       // Stay below the installed TV widget's 55-second request timeout.
       try { return await validator.probe(source.url, source, AbortSignal.timeout(Math.max(1, Math.min(15000, 52000 - (Date.now() - started))))); }
       catch (error) { throw fail(sourceFailure(error, source.url), 502); }
     },
-    async close() { await core.close(); await validator.close(); }
-  } : createResolver({ upstream }));
-  let searching = 0;
+    async close() { await core?.close(); await validator.close(); }
+  };
+  let searching = 0, availableSlots = 12;
   function remember(value, map = records) {
     const id = randomBytes(16).toString('hex');
     map.set(id, { ...value, expires: Date.now() + 6 * 60 * 60 * 1000 });
@@ -140,10 +166,14 @@ export function createDiscovery({ upstream = requestUpstream, rules, resolver: c
     async providers() { return (await loaded).map(({ id, name }) => ({ id, name })); },
     async search(query, provider = 'all') {
       query = String(query || '').trim();
-      if (!query || query.length > 100) throw fail('Enter an anime title (up to 100 characters).');
+      if (!query || query.length > 100) throw fail('Enter a title (up to 100 characters).');
       const selected = (await loaded).filter(rule => provider === 'all' || rule.id === provider);
       if (!selected.length) throw fail('Unknown provider');
       if (searching >= 2) throw fail('Search is busy. Try again shortly.', 429);
+      // Start all eight defaults together within the clients' 22s deadline.
+      // A simultaneous second search shares the worker's 12-query budget.
+      const workers = Math.min(8, availableSlots, selected.length);
+      availableSlots -= workers;
       searching++;
       try {
         const results = new Array(selected.length);
@@ -157,9 +187,7 @@ export function createDiscovery({ upstream = requestUpstream, rules, resolver: c
             return { provider: rule.id, items: [], error: message };
           }
         };
-        // Two simultaneous searches must stay within the core's 12-query limit,
-        // even when more than six providers are installed.
-        await Promise.all(Array.from({ length: Math.min(6, selected.length) }, async () => {
+        await Promise.all(Array.from({ length: workers }, async () => {
           while (next < selected.length) {
             const index = next++;
             results[index] = await searchOne(selected[index]);
@@ -167,7 +195,7 @@ export function createDiscovery({ upstream = requestUpstream, rules, resolver: c
         }));
         return { query, items: results.flatMap(result => result.items),
           providers: results.map(({ provider, items, error }) => ({ provider, count: items.length, error })) };
-      } finally { searching--; }
+      } finally { searching--; availableSlots += workers; }
     },
     async show(id) {
       const record = lookup(id, 'show');
@@ -178,9 +206,9 @@ export function createDiscovery({ upstream = requestUpstream, rules, resolver: c
         roads = await core.chapters(rule, source);
       } else if (rule.chapterMode === 'api') {
         const config = rule.chapterApiConfig;
-        if (config.format !== 'nested') throw fail('This API chapter format is not supported yet.', 502);
+        if (!['nested', 'delimited'].includes(config.format)) throw fail('This API chapter format is not supported yet.', 502);
         const data = JSON.parse(await fetchRule(rule, templateRequest(config.request, { source })));
-        roads = jsonPath(data, config.roadsPath).map((node, index) => ({
+        roads = config.format === 'delimited' ? delimitedRoads(data, config, rule.baseURL) : jsonPath(data, config.roadsPath).map((node, index) => ({
           name: config.roadNamePath ? String(jsonPath(node, config.roadNamePath)[0] || 'Source ' + (index + 1)) : 'Source ' + (index + 1),
           episodes: jsonPath(node, config.episodesPath).map(episode => ({
             name: String(jsonPath(episode, config.episodeNamePath)[0] || ''),
@@ -195,6 +223,12 @@ export function createDiscovery({ upstream = requestUpstream, rules, resolver: c
               name: link.textContent.replace(/\s+/g, ''), url: link.getAttribute('href')
             })).filter(item => item.url && item.name).map(item => ({ ...item, url: new URL(item.url, rule.baseURL).href })) }));
         } finally { dom.window.close(); }
+      }
+      // Some catalogues list a share page before an actual video. Open the
+      // direct road first while retaining extensionless streams as fallbacks.
+      if (rule.chapterMode === 'api' && rule.useWebview === false) {
+        const media = road => /\.(?:m3u8|mp4)(?:[?#]|$)/i.test(road.episodes[0]?.url);
+        roads = [...roads].sort((a, b) => Number(media(b)) - Number(media(a)));
       }
       const details = { id, title, provider: rule.id, roads: roads.filter(road => road.episodes.length).map(road => ({
         name: road.name, episodes: road.episodes.map(episode => ({ id: remember({ type: 'episode', rule, title: title + ' · ' + episode.name,

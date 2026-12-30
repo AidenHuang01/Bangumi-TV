@@ -1,0 +1,40 @@
+{
+  "api": "8",
+  "name": "量子资源",
+  "version": "1.0",
+  "baseURL": "https://cj.lziapi.com/",
+  "useWebview": false,
+  "useNativePlayer": true,
+  "muliSources": true,
+  "searchMode": "api",
+  "chapterMode": "api",
+  "searchApiConfig": {
+    "request": {
+      "method": "GET",
+      "url": "https://cj.lziapi.com/api.php/provide/vod/",
+      "query": {
+        "ac": "videolist",
+        "wd": "@keyword"
+      }
+    },
+    "listPath": "$.list[*]",
+    "namePath": "$.vod_name",
+    "sourcePath": "$.vod_id"
+  },
+  "chapterApiConfig": {
+    "request": {
+      "method": "GET",
+      "url": "https://cj.lziapi.com/api.php/provide/vod/",
+      "query": {
+        "ac": "detail",
+        "ids": "@source"
+      }
+    },
+    "format": "delimited",
+    "roadNamesPath": "$.list[0].vod_play_from",
+    "roadEpisodesPath": "$.list[0].vod_play_url",
+    "roadSeparator": "$$$",
+    "episodeSeparator": "#",
+    "fieldSeparator": "$"
+  }
+}

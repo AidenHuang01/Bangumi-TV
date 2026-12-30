@@ -1,10 +1,18 @@
 # Curated Kazumi rules
 
-Rule JSON contents are from [Predidit/KazumiRules](https://github.com/Predidit/KazumiRules),
+The original seven rule files come from [Predidit/KazumiRules](https://github.com/Predidit/KazumiRules),
 commit `fce5e15a2e6b57500912d41b3f1c65bb3eb7d392` (MIT; see LICENSE).
 
 This was still the repository HEAD at the 2026-10-10 check. Snapshots are not
-automatically updated. Rule fields are unchanged; file-ending whitespace may differ.
+automatically updated.
+
+The additional providers follow [Kazumi Extra Rules](https://github.com/qianxi-00/kazumi-extra-rules).
+`baofeng`, `ziyuan360` and `liangzi` use Kazumi API 8 with MacCMS v10 search,
+detail and delimited chapter fields. With `useWebview: false`, the Mac checks
+the media URL directly. `skr` uses the community revival of the upstream XPath
+rule marked deprecated in the original snapshot. These four providers were
+added after the availability report below. No upstream catalogue or playback
+availability is guaranteed.
 
 Normal `npm start` runs **the actual Kazumi 2.3.8 Dart search/chapter engine and
 native macOS WebView parser**. The independent Node adapter is only the explicit

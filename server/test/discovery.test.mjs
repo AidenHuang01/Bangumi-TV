@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { JSDOM } from 'jsdom';
-import { createDiscovery, xpath, jsonPath, templateRequest } from '../lib/discovery.mjs';
+import { createDiscovery, loadRules, xpath, jsonPath, templateRequest } from '../lib/discovery.mjs';
 import { pageCandidates } from '../lib/resolver.mjs';
 import { createApp } from '../app.mjs';
 
@@ -15,11 +15,84 @@ test('default providers load the curated, ranked snapshot and omit unavailable r
   const discovery = createDiscovery();
   try {
     const providers = await discovery.providers();
-    assert.deepEqual(providers.map(provider => provider.id), ['AGE', '7sefun', 'ezdmw', 'DM84']);
+    assert.deepEqual(providers.map(provider => provider.id), ['AGE', '7sefun', 'ezdmw', 'DM84', 'baofeng', 'ziyuan360', 'liangzi', 'skr']);
     assert.ok(providers.some(provider => provider.id === '7sefun' && provider.name === '7sefun'));
     assert.ok(!providers.some(provider => provider.id === 'akianime'));
     assert.equal(new Set(providers.map(provider => provider.id)).size, providers.length);
   } finally { await discovery.close(); }
+});
+
+test('one search starts every default provider and validates direct HLS without a WebView', async t => {
+  const requested = [], probed = [];
+  const discovery = createDiscovery({ core: {
+    async search(rule, query) {
+      requested.push(rule.id);
+      if (rule.id === 'skr') throw new Error('Source timed out.');
+      return ['AGE', 'liangzi'].includes(rule.id) ? [{ title: query, source: '918' }] : [];
+    },
+    async chapters(rule, source) {
+      assert.equal(rule.id, 'liangzi');
+      assert.equal(source, '918');
+      return [
+        { name: 'Share', episodes: [{ name: '第01集', url: 'https://video.example/share/01' }] },
+        { name: 'HD', episodes: [{ name: '第01集', url: 'https://video.example/01.m3u8?key=private' }] }
+      ];
+    },
+    async resolve() { assert.fail('A direct video must not open the WebView'); },
+    async close() {}
+  }, upstream: async url => {
+    probed.push(url);
+    return textResponse(url, url.includes('m3u8') ? '#EXTM3U\n#EXTINF:5,\nfirst.ts' : 'video');
+  } });
+  t.after(() => discovery.close());
+  const providers = await discovery.providers();
+  const search = discovery.search('同名作品');
+  await Promise.resolve();
+  assert.deepEqual(requested, providers.map(p => p.id));
+  const result = await search;
+  assert.deepEqual(result.items.map(item => item.provider), ['AGE', 'liangzi']);
+  assert.match(result.providers.at(-1).error, /timed out/);
+  const show = await discovery.show(result.items[1].id);
+  assert.deepEqual(show.roads.map(road => road.name), ['HD', 'Share']);
+  const { item } = await discovery.resolve(show.roads[0].episodes[0].id);
+  assert.deepEqual(probed, ['https://video.example/01.m3u8?key=private', 'https://video.example/first.ts']);
+  assert.match(item.streamPath, /^\/stream\/anime-\w+\/index\.m3u8$/);
+  assert.doesNotMatch(JSON.stringify({ result, show, item }), /video\.example|private/);
+  await assert.rejects(discovery.resolve(show.roads[1].episodes[0].id), /did not return a playable video/);
+});
+
+test('MacCMS rules use opaque IDs, preserve multiple roads and probe MP4 in the legacy adapter', async t => {
+  const rules = (await loadRules()).filter(rule => rule.chapterMode === 'api');
+  assert.deepEqual(rules.map(rule => rule.id), ['baofeng', 'ziyuan360', 'liangzi']);
+  const discovery = createDiscovery({ rules, upstream: async (url, options) => {
+    const { hostname, searchParams } = new URL(url);
+    if (hostname === 'video.example') {
+      assert.equal(options.range, 'bytes=0-1023');
+      return textResponse(url, '....ftypisom');
+    }
+    if (searchParams.get('ac') === 'videolist') {
+      assert.equal(searchParams.get('wd'), 'A & B');
+      return textResponse(url, JSON.stringify({ list: [{ vod_id: 100, vod_name: 'A & B' }] }));
+    }
+    assert.equal(searchParams.get('ac'), 'detail');
+    assert.equal(searchParams.get('ids'), '100');
+    return textResponse(url, JSON.stringify({ list: [{
+      vod_play_from: 'HD$$$SD',
+      vod_play_url: '正片$https://video.example/a.mp4?s=1$2#bad#x$javascript:void(0)$$$1$https://video.example/b.mp4#2$https://video.example/c.mp4'
+    }] }));
+  } });
+  t.after(() => discovery.close());
+  const result = await discovery.search('A & B');
+  assert.equal(result.items.length, 3);
+  for (const match of result.items) {
+    const show = await discovery.show(match.id);
+    assert.deepEqual(show.roads.map(r => [r.name, ...r.episodes.map(e => e.name)]), [['HD', '正片'], ['SD', '1', '2']]);
+    const selection = discovery.selection(show.roads[0].episodes[0].id);
+    assert.equal(selection.url, 'https://video.example/a.mp4?s=1$2');
+    const { item } = await discovery.resolveSelection(selection);
+    assert.equal(item.format, 'mp4');
+    assert.equal(discovery.stream(item.id).provider, match.provider);
+  }
 });
 
 test('all-provider searches preserve ordering and respect the Kazumi query budget', async () => {

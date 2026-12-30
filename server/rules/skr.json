@@ -1,0 +1,15 @@
+{
+  "api": "4",
+  "name": "樱之空",
+  "version": "1.1",
+  "baseURL": "https://skr.skr1.cc:666/",
+  "useWebview": true,
+  "useNativePlayer": true,
+  "muliSources": true,
+  "searchURL": "https://skr.skr1.cc:666/vodsearch/-------------/?wd=@keyword",
+  "searchList": "//div[2]/div[1]/div[1]/ul//li",
+  "searchName": "//div[2]/h4/a/text()",
+  "searchResult": "//div[2]/div/a",
+  "chapterRoads": "//div[@id='playlistbox']",
+  "chapterResult": "//li/a"
+}

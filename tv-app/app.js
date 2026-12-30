@@ -80,7 +80,7 @@
     receiverBusy = true;
     var base = server;
     if (!receiverSession) {
-      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.7' }, function (error, result) {
+      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.8' }, function (error, result) {
         receiverBusy = false;
         if (base !== server) return;
         if (error || !result.session) { receiverLabel(error ? error.message : 'Phone controller needs the updated Mac server.'); return; }
@@ -198,7 +198,7 @@
       var latest = items[0];
       show($('last-watched'), !!latest);
       $('last-watched').textContent = latest ? '上次播放：《' + latest.title + '》 · ' + (latest.episode || '集数未记录') + '。选择最近播放可快速搜索。' : '';
-      $('recent-status').textContent = items.length ? '点击番名，在所有来源中快速搜索。' : '播放番剧后会显示在这里，最多保留 10 部。';
+      $('recent-status').textContent = items.length ? '点击片名，在所有来源中快速搜索。' : '播放后会显示在这里，最多保留 10 部。';
       if (signature === recentSignature) return;
       recentSignature = signature;
       var container = $('recent-list'), focused = document.activeElement;
@@ -223,7 +223,7 @@
   function searchAnime() {
     if (!server) return openSetup();
     var query = $('search-query').value.replace(/^\s+|\s+$/g, '');
-    if (!query) { $('search-status').textContent = 'Enter an anime title.'; $('search-query').focus(); return; }
+    if (!query) { $('search-status').textContent = 'Enter a title.'; $('search-query').focus(); return; }
     cancelBrowse(); setView('anime');
     var generation = browseGeneration;
     $('search-results').textContent = '';
@@ -263,7 +263,7 @@
       if (generation !== browseGeneration) return;
       if (error) { $('episodes-status').textContent = error.message; return; }
       show($('show-memory'), !!result.lastPlayed || !!result.memoryUnavailable);
-      $('show-memory').textContent = result.memoryUnavailable ? '暂时无法读取观看记忆，不影响选集。' : result.lastPlayed ? '这部番上次播放到：' + (result.lastPlayed.episode || '集数未记录') + '。不同来源的编号可能不同，请按集名确认。' : '';
+      $('show-memory').textContent = result.memoryUnavailable ? '暂时无法读取观看记忆，不影响选集。' : result.lastPlayed ? '上次播放到：' + (result.lastPlayed.episode || '集数未记录') + '。不同来源的编号可能不同，请按集名确认。' : '';
       $('episodes-status').textContent = 'Choose an episode. Resolving can take up to 45 seconds. Back cancels waiting.';
       (result.roads || []).forEach(function (road) {
         var heading = document.createElement('h3'); heading.className = 'road-heading'; heading.textContent = road.name;
