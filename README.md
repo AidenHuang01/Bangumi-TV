@@ -692,6 +692,13 @@ TV widget 0.6.7 adds a **+1 分钟** button next to **+10 sec** in the bottom
 controls. It skips ahead by 60 seconds, stopping just short of the end if less
 than a minute remains, and does not change the pause state.
 
+In TV widget 0.6.10, press Down during playback and select **下一集** to the
+right of **+1 分钟**. It uses the same provider and playback line even with
+an empty queue. The current episode continues while the Mac prepares the next
+one. Back cancels the pending switch. The button is hidden when the line has
+no next episode. If the selected episode is already queued, the controller
+removes the matching entry once the TV confirms playback.
+
 TV widget 0.6.4 dismisses nonfatal seek-failure/unsupported-seek notices after
 2 seconds, allowing the playing HUD to hide normally after 2 seconds. Paused
 controls remain available until playback resumes; loading, buffering and fatal

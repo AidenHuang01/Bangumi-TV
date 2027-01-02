@@ -11,7 +11,7 @@ function setup(receiver = false, comments = false) {
   const elements = {}, handlers = {}, timeouts = new Map(), intervals = new Map(), calls = [];
   let timerId = 0, clock = 0, state = 'NONE', now = 0, listener, prepared;
   const deadlines = new Map();
-  const commands = [], reports = [];
+  const commands = [], reports = [], resolves = [];
   const danmakuCalls = [];
   let danmakuResponse = { count: 0, comments: [], enabled: true, version: '1', automatic: { message: '正在获取官方弹幕，视频继续播放…' } };
   class Element {
@@ -54,9 +54,12 @@ function setup(receiver = false, comments = false) {
   };
   class XHR {
     open(method, url) { this.url = url; }
+    abort() { this.aborted = true; }
+    respond(data, status = 200) { this.status = status; this.responseText = JSON.stringify(data); this.onload(); }
     setRequestHeader() {}
     send(body) {
       this.status = 200;
+      if (this.url.includes('/api/resolve/')) { resolves.push(this); return; }
       if (receiver && this.url.endsWith('/api/tv/register')) this.responseText = JSON.stringify({ session: 'session', epoch: 'epoch' });
       else if (receiver && this.url.endsWith('/api/tv/poll')) {
         reports.push(JSON.parse(body)); this.responseText = JSON.stringify({ epoch: 'epoch', commands });
@@ -91,7 +94,7 @@ function setup(receiver = false, comments = false) {
     }
     clock = end;
   }
-  return { elements, calls, key, advance, timeouts, intervals, commands, reports, avplay, danmakuCalls,
+  return { elements, calls, key, advance, timeouts, intervals, commands, reports, resolves, avplay, danmakuCalls,
     get focused() { return document.activeElement; },
     sample: value => { now = value; listener.oncurrentplaytime(value); },
     comments: value => { danmakuResponse = value; },
@@ -99,6 +102,58 @@ function setup(receiver = false, comments = false) {
     start: () => elements.cards.children[0].onclick(),
     ready: () => prepared.success(), get prepared() { return prepared; }, get listener() { return listener; } };
 }
+
+function nextEpisodeFixture() {
+  const app = setup(true);
+  app.commands.push({ seq: 1, action: 'play', playbackId: 'phone-first', item: {
+    id: 'anime-' + 'a'.repeat(32), title: 'First', streamPath: '/stream/first',
+    nextEpisode: { id: 'b'.repeat(32), name: '第02集' }
+  } });
+  app.poll(); app.ready(); app.poll();
+  return app;
+}
+
+test('TV menu resolves one successor after phone playback, keeps playing while loading and hides Next at the end', () => {
+  const app = nextEpisodeFixture();
+  const button = app.elements['next-episode'];
+  assert.equal(button.classList.contains('hidden'), false);
+  app.advance(2000); app.key(40);
+  button.onclick(); button.onclick();
+  assert.equal(app.resolves.length, 1);
+  assert.ok(app.resolves[0].url.endsWith('/api/resolve/' + 'b'.repeat(32) + '?target=tv'));
+  assert.equal(app.avplay.getState(), 'PLAYING');
+  const second = 'anime-' + 'c'.repeat(32);
+  app.resolves[0].respond({ item: { id: second, title: 'Second', streamPath: '/stream/second' } });
+  app.ready(); app.poll();
+  assert.equal(app.elements['playing-title'].textContent, 'Second');
+  assert.equal(app.reports.at(-1).nextFrom, 'anime-' + 'a'.repeat(32));
+  assert.equal(app.reports.at(-1).playbackId, second);
+  assert.equal(button.classList.contains('hidden'), true);
+  assert.equal(app.calls.filter(c => c[0] === 'open').length, 2);
+});
+
+test('failure, retry, Back and an overriding phone command cannot open a stale next episode', () => {
+  const app = nextEpisodeFixture();
+  const next = app.elements['next-episode'];
+  next.onclick();
+  app.resolves[0].respond({ error: 'Unavailable' }, 502);
+  assert.match(app.elements['playback-message'].textContent, /加载失败/);
+  assert.equal(app.avplay.getState(), 'PLAYING');
+  app.advance(2200);
+  assert.equal(app.elements.hud.classList.contains('dimmed'), true);
+  next.onclick();
+  app.key(10009);
+  assert.equal(app.resolves[1].aborted, true);
+  const stale = { item: { title: 'Stale', streamPath: '/stream/stale' } };
+  app.resolves[1].respond(stale);
+  assert.equal(app.elements['playing-title'].textContent, 'First');
+  next.onclick();
+  app.commands.push({ seq: 2, action: 'play', playbackId: 'phone-other', item: { title: 'Other', streamPath: '/stream/other' } });
+  app.poll();
+  app.resolves[2].respond(stale);
+  assert.equal(app.elements['playing-title'].textContent, 'Other');
+  assert.equal(app.calls.filter(c => c[0] === 'open').length, 2);
+});
 
 test('TV reopens the same stream and restores progress after a connection failure without ending remote playback', () => {
   const app = setup(true, true);

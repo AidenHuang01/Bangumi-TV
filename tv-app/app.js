@@ -23,6 +23,7 @@
   }
   var server = '';
   var current = null;
+  var nextRequest = null, nextFrom = null;
   var preparing = false, buffering = false;
   var playGeneration = 0;
   var nativeAttempt = 0, reconnectTimer, reconnectCount = 0, reconnectSnapshot = null;
@@ -80,7 +81,7 @@
     receiverBusy = true;
     var base = server;
     if (!receiverSession) {
-      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.9' }, function (error, result) {
+      tvPost('/api/tv/register', { clientId: receiverClient, bootId: receiverBoot, version: '0.6.10' }, function (error, result) {
         receiverBusy = false;
         if (base !== server) return;
         if (error || !result.session) { receiverLabel(error ? error.message : 'Phone controller needs the updated Mac server.'); return; }
@@ -91,7 +92,7 @@
       return;
     }
     var terminal = remoteTerminal;
-    tvPost('/api/tv/poll', { applied: receiverApplied, playbackId: remotePlaybackId,
+    tvPost('/api/tv/poll', { applied: receiverApplied, playbackId: remotePlaybackId, nextFrom: nextFrom,
       status: !current ? 'idle' : remoteError ? 'error' : preparing ? 'loading' : paused() ? 'paused' : 'playing',
       title: current ? current.title : '', mediaId: current ? current.id : '', position: position(), duration: duration(), error: remoteError, seek: remoteSeek, terminal: terminal }, function (error, result) {
       receiverBusy = false;
@@ -272,6 +273,7 @@
         var buttons = document.createElement('div'); buttons.className = 'episode-buttons';
         road.episodes.forEach(function (episode) {
           var button = document.createElement('button'); button.textContent = episode.name + (episode.lastPlayed ? ' · 上次播放' : '');
+          button.id = 'episode-' + episode.id;
           if (episode.lastPlayed) button.classList.add('last-played');
           button.onclick = function () { resolveEpisode(episode, button); }; buttons.appendChild(button);
         });
@@ -444,7 +446,41 @@
     if (danmaku) danmaku.tick(position(), true);
     screenSaver(true); message(text + ' · Press Back to return to the library.'); revealControls(true);
   }
+  function cancelNext() {
+    var pending = nextRequest;
+    nextRequest = null;
+    if (pending && pending.xhr && pending.xhr.abort) pending.xhr.abort();
+    $('next-episode').textContent = '下一集';
+  }
+  function playNextEpisode() {
+    if (!current || preparing || seeking || nextRequest || !current.nextEpisode) return;
+    var next = current.nextEpisode, from = current.id;
+    if (!/^[a-f0-9]{32}$/.test(next.id)) return;
+    var pending = {};
+    nextRequest = pending;
+    $('next-episode').textContent = '加载中…';
+    message('正在准备下一集 · ' + next.name + '，按返回取消', true);
+    revealControls(false);
+    pending.xhr = request(server, '/api/resolve/' + next.id + (nativePlayer ? '?target=tv' : ''), function (error, result) {
+      if (nextRequest !== pending) return;
+      nextRequest = null;
+      $('next-episode').textContent = '下一集';
+      if (error || !result || !result.item || !/^\/stream\//.test(result.item.streamPath)) {
+        if (pending.ended) { stopPlayback('ended'); return; }
+        message('下一集加载失败 · ' + (error ? error.message : '请稍后重试'), true);
+        revealControls(false);
+        return;
+      }
+      var card = $('episode-' + next.id);
+      if (card) lastCard = card;
+      startPlayback(result.item);
+      nextFrom = from;
+      remotePlaybackId = result.item.id;
+    }, 180000);
+  }
   function stopPlayback(reason) {
+    if (reason === 'ended' && nextRequest) { nextRequest.ended = true; return; }
+    cancelNext(); nextFrom = null;
     if (remotePlaybackId) remoteTerminal = { playbackId: remotePlaybackId, reason: reason === 'ended' ? 'ended' : 'stopped' };
     remotePlaybackId = null; remoteError = '';
     playGeneration++;
@@ -470,6 +506,7 @@
     var generation = ++playGeneration;
     var streamURL = server + item.streamPath;
     $('playing-title').textContent = item.title;
+    show($('next-episode'), !!item.nextEpisode);
     $('playback-engine').textContent = nativePlayer ? (item.playback === 'remux' ? 'Samsung AVPlay · original quality / Mac compatible stream' : 'Samsung AVPlay · original stream') : 'Browser player · original stream';
     $('toggle-subtitles').textContent = 'Subtitles: ' + (subtitlesOn ? 'on' : 'off');
     show($('library-screen'), false); show($('player-screen'), true);
@@ -699,7 +736,9 @@
     var editing = document.activeElement === $('server-address') || document.activeElement === $('search-query');
     if (key === 10009 || key === 27) {
       event.preventDefault();
-      if (visible($('setup'))) closeSetup(); else if (current) stopPlayback();
+      if (visible($('setup'))) closeSetup();
+      else if (nextRequest && !nextRequest.ended) { cancelNext(); message('已取消切集', true); revealControls(false); }
+      else if (current) stopPlayback();
       else if (resolving) { cancelBrowse(); $('episodes-status').textContent = 'Waiting canceled. The Mac job may take a moment to finish; choose another episode or source.'; }
       else if (browseView === 'episodes') backResults();
       else if (browseView === 'local') { cancelBrowse(); setView('anime'); $('anime-tab').focus(); }
@@ -734,6 +773,7 @@
   $('toggle-play').onclick = function () { togglePlay(); };
   $('seek-back').onclick = function () { seek(-10); }; $('seek-forward').onclick = function () { seek(10); };
   $('seek-forward-minute').onclick = function () { seek(60); };
+  $('next-episode').onclick = playNextEpisode;
   $('stop-play').onclick = stopPlayback;
   $('toggle-subtitles').onclick = function () {
     subtitlesOn = !subtitlesOn; $('subtitle').textContent = '';

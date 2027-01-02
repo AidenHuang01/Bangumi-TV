@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { JSDOM } from 'jsdom';
 import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
 import { requestUpstream, validateRemoteURL } from './upstream.mjs';
@@ -153,8 +153,10 @@ export function createDiscovery({ upstream = requestUpstream, rules, resolver: c
   async function resolveSelection(episode) {
     const media = await resolver.resolve(episode);
     const streamId = 'anime-' + remember({ ...media, kind: 'remote', title: episode.title,
+      episodeId: episode.episodeId, queueKey: episode.queueKey, nextEpisode: episode.nextEpisode,
       animeTitle: episode.animeTitle, episodeName: episode.episodeName, provider: episode.rule?.id }, streams);
     return { item: { id: streamId, title: episode.title, kind: 'remote', format: media.format,
+      nextEpisode: episode.nextEpisode,
       description: (core ? 'Kazumi core' : 'Legacy Kazumi-rule adapter') + ' · original stream via Mac',
       danmakuPath: '/api/danmaku/' + streamId,
       streamPath: '/stream/' + streamId + (media.format === 'hls' ? '/index.m3u8' : ''), subtitlePath: null } };
@@ -232,10 +234,28 @@ export function createDiscovery({ upstream = requestUpstream, rules, resolver: c
         const media = road => /\.(?:m3u8|mp4)(?:[?#]|$)/i.test(road.episodes[0]?.url);
         roads = [...roads].sort((a, b) => Number(media(b)) - Number(media(a)));
       }
-      const details = { id, title, provider: rule.id, roads: roads.filter(road => road.episodes.length).map(road => ({
-        name: road.name, episodes: road.episodes.map(episode => ({ id: remember({ type: 'episode', rule, title: title + ' · ' + episode.name,
-          animeTitle: title, episodeName: episode.name, url: episode.url }), name: episode.name }))
-      })) };
+      const details = { id, title, provider: rule.id, roads: roads.filter(road => road.episodes.length).map((road, roadIndex) => {
+        // Separate TV and phone searches have different opaque IDs. Match
+        // their queue entries only for the same provider, show and line.
+        const line = createHash('sha256').update(JSON.stringify([rule.id, source, roadIndex, road.name])).digest('hex');
+        const episodes = road.episodes.map(episode => ({
+          id: remember({ type: 'episode', rule, title: title + ' · ' + episode.name,
+            animeTitle: title, episodeName: episode.name, url: episode.url, queueKey: line + ':' + episode.name }), name: episode.name
+        }));
+        // Resolve a successor only on this road. Some providers list newest first.
+        const numbers = episodes.map(({ name }) => {
+          const match = /^(?:第|EP?)?(\d+(?:\.\d+)?)(?:集|话|話|期)?$/i.exec(name.normalize('NFKC').replace(/\s/g, ''));
+          return match ? Number(match[1]) : null;
+        });
+        const numbered = numbers.filter(n => n !== null);
+        const step = numbered.length > 1 && numbered[0] > numbered.at(-1) ? -1 : 1;
+        episodes.forEach((episode, i) => {
+          const selection = records.get(episode.id);
+          selection.episodeId = episode.id;
+          selection.nextEpisode = episodes[i + step] || null;
+        });
+        return { name: road.name, episodes };
+      }) };
       if (!details.roads.length) throw fail('No episodes found. The source rule may be outdated.', 502);
       record.details = details;
       return details;

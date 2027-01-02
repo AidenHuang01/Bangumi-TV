@@ -77,6 +77,10 @@ body.playing, body.playing #player-screen { background: transparent; }
 .timeline div { height: 100%; background: #7de4c4; width: 0; }
 .transport { align-items: center; font-size: 18px; }
 .transport button { margin-left: 10px; padding: 12px 18px; font-size: 18px; }
+#next-episode { color: #7de4c4; border-color: #517e6f; }
+@media (max-width: 1440px) {
+  .transport button { margin-left: 8px; padding: 12px; font-size: 17px; }
+}
 .remote-hint { font-size: 16px; color: #9eabb5; margin: 22px 0 0; }
 .subtitle { position: absolute; bottom: 10%; width: 100%; text-align: center; padding: 0 12%; color: #fff; font-size: 34px; line-height: 1.35; white-space: pre-line; text-shadow: 2px 2px 3px #000, -2px -2px 3px #000; pointer-events: none; }
 .controls-visible .subtitle { bottom: 42%; }

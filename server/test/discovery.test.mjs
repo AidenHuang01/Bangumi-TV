@@ -183,9 +183,41 @@ test('discovery searches, lists episodes, deduplicates resolve jobs and hides UR
   assert.equal(resolutions(), 1); assert.deepEqual(a, b);
   assert.ok(!JSON.stringify(a).includes('secret')); assert.ok(!JSON.stringify(a).includes('private'));
   assert.equal(discovery.stream(a.item.id).cookie, 'private=1');
+  assert.deepEqual(a.item.nextEpisode, show.roads[0].episodes[1]);
+  assert.equal(discovery.stream(a.item.id).episodeId, id);
   assert.equal(discovery.stream('invented-id'), null);
   await assert.rejects(discovery.show(id), /expired/);
   await assert.rejects(discovery.resolve('https://127.0.0.1/'), /expired/);
+});
+
+test('next episode stays on the selected road for descending, ascending and single-entry lists', async t => {
+  const discovery = createDiscovery({ rules: [rule], core: {
+    async search() { return [{ title: 'Example', source: 'one' }]; },
+    async chapters() {
+      return [['第03集', '第02集', '第01集'], ['EP01', 'EP02'], ['正片']].map((names, road) => ({
+        name: 'Line ' + road, episodes: names.map((name, i) => ({ name, url: 'https://private.example/' + road + '/' + i }))
+      }));
+    }
+  }, resolver: {
+    async resolve(selection) { return { url: selection.url, format: 'mp4' }; },
+    async close() {}
+  } });
+  t.after(() => discovery.close());
+  const search = await discovery.search('Example');
+  const { roads } = await discovery.show(search.items[0].id);
+  const [descending, ascending, single] = roads.map(road => road.episodes);
+  const otherSearch = await discovery.show((await discovery.search('Example')).items[0].id);
+  const otherEpisode = otherSearch.roads[0].episodes[1];
+  assert.notEqual(otherEpisode.id, descending[1].id);
+  assert.equal(discovery.selection(otherEpisode.id).queueKey, discovery.selection(descending[1].id).queueKey);
+  assert.doesNotMatch(JSON.stringify(otherSearch), /queueKey/);
+  for (const [episode, expected] of [[descending[2], descending[1]], [descending[1], descending[0]],
+    [descending[0], null], [ascending[0], ascending[1]], [ascending[1], null], [single[0], null]]) {
+    const { item } = await discovery.resolveSelection(discovery.selection(episode.id));
+    assert.deepEqual(item.nextEpisode, expected);
+    assert.doesNotMatch(JSON.stringify(item), /private\.example/);
+    assert.equal(discovery.stream(item.id).episodeId, episode.id);
+  }
 });
 
 test('provider errors are reported separately from empty search results', async () => {

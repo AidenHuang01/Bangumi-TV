@@ -137,6 +137,32 @@ test('enqueue validates atomically, permits offline queueing and hides private s
   assert.throws(() => c.mutate({ action: 'enqueue', episodeIds: Array(100).fill('ep1') }), /100/);
 });
 
+test('TV next confirms a matching queued episode only once, then continues the remaining queue', async () => {
+  const oldId = 'anime-' + 'a'.repeat(32), newId = 'anime-' + 'b'.repeat(32);
+  const { controller: c, poll } = setup({
+    selection: episodeId => ({ title: episodeId, episodeId, queueKey: 'line1:' + episodeId }),
+    stream: id => id === oldId ? { id, episodeId: 'ep1', nextEpisode: { id: 'tv-ep2' } } :
+      id === newId ? { id, episodeId: 'tv-ep2', queueKey: 'line1:ep2', title: 'ep2', format: 'hls' } : null
+  });
+  c.mutate({ action: 'play', episodeId: 'ep1' });
+  await c.settled();
+  const play = poll().commands[0];
+  const applied = play.seq;
+  poll({ status: 'playing', mediaId: oldId, playbackId: play.playbackId, applied });
+  c.mutate({ action: 'enqueue', episodeIds: ['ep2', 'ep3'] });
+  const changed = { mediaId: newId, playbackId: newId, nextFrom: oldId, applied };
+  poll({ ...changed, status: 'loading', terminal: { playbackId: play.playbackId, reason: 'stopped' } });
+  assert.equal(c.state().queue.length, 2);
+  poll({ ...changed, status: 'playing' });
+  poll({ ...changed, status: 'playing' });
+  assert.equal(c.state().media.id, newId);
+  assert.equal(c.state().active.title, 'ep2');
+  assert.deepEqual(c.state().queue.map(e => e.title), ['ep3']);
+  poll({ applied, terminal: { playbackId: newId, reason: 'ended' } });
+  await c.settled();
+  assert.equal(poll({ applied }).commands[0].item.title, 'ep3');
+});
+
 test('queue reorder/remove and completion advance exactly once; stopped playback does not advance', async () => {
   const { controller: c, poll } = setup();
   c.mutate({ action: 'enqueue', episodeIds: ['ep1', 'ep2', 'ep3'] });

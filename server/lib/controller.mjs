@@ -110,6 +110,18 @@ export function createController({ discovery, prepareTVItem = async item => item
       if (['playing', 'paused'].includes(receiver.status) && receiver.mediaId && receiver.recordedMediaId !== receiver.mediaId) {
         const played = discovery.stream(receiver.mediaId);
         if (played) {
+          // A TV-menu transition resolves directly on the TV, just like TV
+          // search. Commit only after AVPlay confirms the new episode started.
+          if (input.nextFrom && input.playbackId === receiver.mediaId && played.episodeId &&
+              input.nextFrom === receiver.recordedMediaId && !['resolving', 'preparing', 'loading'].includes(phase) &&
+              discovery.stream(input.nextFrom)?.nextEpisode?.id === played.episodeId) {
+            const index = queue.findIndex(({ selection }) => selection.episodeId === played.episodeId ||
+              (played.queueKey && selection.queueKey === played.queueKey));
+            const entry = index < 0 ? { id: id(), selection: { title: played.title } } : queue.splice(index, 1)[0];
+            cancelSelection?.(); cancelSelection = null;
+            active = { ...entry, playbackId: receiver.mediaId, fromQueue: index >= 0 };
+            lastError = '';
+          }
           receiver.recordedMediaId = receiver.mediaId;
           Promise.resolve().then(() => onPlayback(played)).catch(failure => console.error('Recent history: ' + failure.message));
         }

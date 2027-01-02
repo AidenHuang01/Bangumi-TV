@@ -127,6 +127,23 @@ test('TV search → result → episode → resolve opens only the Mac proxy URL'
   assert.equal(app.$('episodes-view').classList.contains('hidden'), false);
 });
 
+test('TV-selected playback can advance with an empty queue and Back focuses the new episode', t => {
+  const next = { id: 'c'.repeat(32), name: '第02集' };
+  const app = setup(t, { show: { roads: [{ name: 'Line', episodes: [{ id: 'b'.repeat(32), name: '第01集' }, next] }] } });
+  Object.assign(app.window.webapis.avplay, { prepareAsync: success => success(), play() {}, getState: () => 'PLAYING' });
+  app.resolve().respond({ item: { ...stream.item, id: 'anime-' + 'a'.repeat(32), nextEpisode: next } });
+  const button = app.$('next-episode');
+  assert.equal(button.classList.contains('hidden'), false);
+  button.click();
+  const pending = app.requests.at(-1);
+  assert.ok(pending.url.endsWith('/api/resolve/' + next.id + '?target=tv'));
+  pending.respond({ item: { id: 'anime-' + 'd'.repeat(32), title: 'Second', streamPath: '/stream/second' } });
+  assert.equal(app.opened.at(-1), 'http://127.0.0.1:8787/stream/second');
+  assert.equal(button.classList.contains('hidden'), true);
+  app.key(10009);
+  assert.equal(app.window.document.activeElement, app.$('episode-' + next.id));
+});
+
 test('Back cancels waiting and a late resolve response cannot start playback', t => {
   const app = setup(t), pending = app.resolve();
   app.key(10009); assert.equal(pending.aborted, true);
